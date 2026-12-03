@@ -665,6 +665,114 @@ function parseMono(str) {
   return { value: v, form: 'mono' };
 }
 // "5a²bc · 4a²b⁴" — the product as the textbook writes it: brackets only where the sign needs them.
+// ---------- polynomials ----------
+function polyNormalize(terms) {
+  const groups = new Map();
+  for (const m of terms) {
+    const key = monoKeys(m).map(k => k + '^' + m.v[k]).join('*');
+    if (!groups.has(key)) groups.set(key, { c: 0, v: { ...m.v } });
+    groups.get(key).c = round6(groups.get(key).c + m.c);
+  }
+  return [...groups.entries()].filter(([, m]) => !eq(m.c, 0))
+    .sort((a, b) => monoDeg(b[1]) - monoDeg(a[1]) || a[0].localeCompare(b[0])).map(([, m]) => m);
+}
+function polyHtmlRaw(terms) {
+  return terms.map((m, i) => {
+    const body = monoHtml({ c: Math.abs(m.c), v: m.v });
+    return i === 0 ? (m.c < 0 ? '−' + body : body) : ` ${m.c < 0 ? '−' : '+'} ${body}`;
+  }).join('') || '0';
+}
+const polyHtml = terms => polyHtmlRaw(polyNormalize(terms));
+function polyCanonical(terms) {
+  return polyNormalize(terms).map((m, i) => {
+    const body = monoTyped({ c: Math.abs(m.c), v: m.v });
+    return i === 0 ? (m.c < 0 ? '-' + body : body) : (m.c < 0 ? '-' : '+') + body;
+  }).join('') || '0';
+}
+function parsePoly(str) {
+  const raw = String(str || '').trim();
+  if (!raw || /\+\s*\+/.test(raw)) return null;
+  const parts = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') { if (--depth < 0) return null; }
+    else if (depth === 0 && /[+\-−–—]/.test(ch) && i > 0) {
+      const prev = raw.slice(0, i).trimEnd().slice(-1);
+      if (!/[+\-−–—·×*\/^]/.test(prev)) { parts.push(raw.slice(start, i)); start = i; }
+    }
+  }
+  if (depth !== 0) return null;
+  parts.push(raw.slice(start));
+  const terms = [];
+  for (const part of parts) {
+    const p = parseMono(part);
+    if (!p) return null;
+    terms.push(p.value);
+  }
+  const standard = parts.every(part => {
+    const s = part.toLowerCase().replace(/[асхуеорк]/g, ch => LOOKALIKE[ch])
+      .replace(/[−–—]/g, '-').replace(/,/g, '.')
+      .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, run => '^' + [...run].map(ch => SUP[ch]).join(''))
+      .replace(/\s+/g, '');
+    return /^[+-]?(?:\d+(?:\.\d+)?)?(?:[a-z](?:\^?\d+)?)*$/.test(s);
+  });
+  return { value: polyCanonical(terms), form: 'poly', terms, standard };
+}
+const polyEval = (terms, vals) => round6(terms.reduce((s, m) => s + evalMono(m, vals), 0));
+const polyDegree = terms => polyNormalize(terms).reduce((d, m) => Math.max(d, monoDeg(m)), 0);
+function polyCoeff(canon, v) {
+  const m = parsePoly(canon).terms.find(x => sameMono({ c: 1, v: x.v }, { c: 1, v }));
+  return m ? m.c : 0;
+}
+function polyFormOk(p) {
+  if (!p.standard) return 'Каждый член должен быть одночленом стандартного вида: без произведений вроде 2 · x · x — запиши 2x².';
+  if (p.value === '0') return p.terms.length === 1 && p.terms[0].c === 0 ? null : 'Приведи подобные и убери нулевые слагаемые: запиши просто 0.';
+  return polyNormalize(p.terms).length === p.terms.length && p.terms.every(m => m.c !== 0)
+    ? null : 'Значение может быть верным, но это ещё не стандартный вид: приведи подобные слагаемые и убери нулевые.';
+}
+const polyText = terms => polyCanonical(terms).replace(/\^(\d+)/g, (_, n) => [...n].map(d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+d]).join('')).replace(/-/g, '−');
+
+const factoredValue = (m, p) => monoTyped(m) + '*(' + polyCanonical(p) + ')';
+function parseFactored(str) {
+  const sides = String(str || '').split('=');
+  if (sides.length > 2) return null;
+  const m = sides[sides.length - 1].trim().match(/^(.+?)(?:[·×*])?\(([^()]*)\)$/);
+  if (!m) return null;
+  const outer = parseMono(m[1]), inner = parsePoly(m[2]);
+  if (!outer || !inner || !outer.value.c || inner.value === '0') return null;
+  return { value: monoTyped(outer.value) + '*(' + inner.value + ')', form: 'factored', mono: outer.value, poly: inner };
+}
+const factoredHtml = (m, p) => `${monoHtml(m)} · (${polyHtml(p)})`;
+const factoredText = (m, p) => `${monoTyped(m).replace(/\^(\d+)/g, (_, n) => [...n].map(d => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+d]).join(''))} · (${polyText(p)})`;
+const groupedValue = (A, B) => {
+  const f = [polyCanonical(A), polyCanonical(B)].sort();
+  return `(${f[0]})*(${f[1]})`;
+};
+function parseGrouped(str) {
+  const sides = String(str || '').split('=');
+  if (sides.length > 2) return null;
+  const m = sides[sides.length - 1].trim().match(/^\(([^()]*)\)\s*(?:[·×*]\s*)?\(([^()]*)\)$/);
+  if (!m) return null;
+  const A = parsePoly(m[1]), B = parsePoly(m[2]);
+  if (!A || !B || A.value === '0' || B.value === '0') return null;
+  return { value: groupedValue(A.terms, B.terms), form: 'grouped', factors: [A.value, B.value].sort(), raw: [m[1], m[2]] };
+}
+function groupedFormOk(p) {
+  for (const raw of p.raw || []) {
+    const f = parsePoly(raw), msg = f && polyFormOk(f);
+    if (msg) return 'Внутри каждой скобки нужен многочлен стандартного вида. ' + msg;
+  }
+  return null;
+}
+function groupedTerms(v) {
+  const g = parseGrouped(v), A = parsePoly(g.factors[0]).terms, B = parsePoly(g.factors[1]).terms;
+  return A.flatMap(a => B.map(b => monoMul(a, b)));
+}
+const groupedHtml = (A, B) => `(${polyHtml(A)}) · (${polyHtml(B)})`;
+const groupedText = (A, B) => `(${polyText(A)}) · (${polyText(B)})`;
+
 const monoProduct = (p, q) => `${monoHtml(p)} · ${q.c < 0 ? monoParen(q) : monoHtml(q)}`;
 // One line per letter of a product: a² · a⁴ = a⁶, or "c — только в одном множителе".
 function monoMulLines(p, q) {
@@ -2123,6 +2231,771 @@ function genPowBase() {
   };
 }
 
+// ---------- простые и составные числа ----------
+function isPrime(n) {
+  if (!Number.isInteger(n) || n < 2) return false;
+  for (let d = 2; d <= n / d; d++) if (n % d === 0) return false;
+  return true;
+}
+function primeFactorList(n) {
+  const out = [];
+  for (let d = 2; d <= n / d; d++) {
+    while (n % d === 0) { out.push(d); n /= d; }
+  }
+  if (n > 1) out.push(n);
+  return out;
+}
+const nextPrime = n => { let x = Math.max(2, Math.floor(n) + 1); while (!isPrime(x)) x++; return x; };
+const factorProduct = fs => fs.reduce((p, x) => p * x, 1);
+const factorHtml = fs => {
+  const parts = [];
+  for (const p of [...new Set(fs)]) {
+    const k = fs.filter(x => x === p).length;
+    parts.push(p + (k > 1 ? `<sup>${k}</sup>` : ''));
+  }
+  return parts.join(' · ');
+};
+function parseFactors(str) {
+  const sup = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+  const parts = String(str || '').split('=');
+  if (parts.length > 2) return null;
+  let s = parts[parts.length - 1]
+    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, x => '^' + [...x].map(ch => sup.indexOf(ch)).join(''))
+    .replace(/[×*]/g, '·').replace(/[,;]/g, '·').replace(/\s+/g, '');
+  if (!s) return null;
+  const out = [];
+  for (const tok of s.split('·')) {
+    const m = tok.match(/^(\d{1,6})(?:\^(\d{1,2}))?$/);
+    if (!m) return null;
+    const base = Number(m[1]), exp = m[2] === undefined ? 1 : Number(m[2]);
+    if (!isPrime(base) || exp < 1 || out.length + exp > 32) return null;
+    for (let i = 0; i < exp; i++) out.push(base);
+  }
+  out.sort((a, b) => a - b);
+  return { value: out.join('·'), form: 'factors' };
+}
+function primeTrial(n) {
+  return [2, 3, 5, 7, 11, 13].filter(p => p <= Math.sqrt(n))
+    .map(p => `${n} : ${p} = ${Math.floor(n / p)} (остаток ${n % p})`).join('<br>');
+}
+function primeEvidence(n) {
+  if (n === 1) return 'У 1 только <b>один</b> натуральный делитель — сама 1. Поэтому 1 не относится ни к простым, ни к составным числам.';
+  if (isPrime(n)) return `${n} делится только на 1 и на ${n}: ровно два натуральных делителя, значит число <b>простое</b>.`;
+  const p = primeFactorList(n)[0], q = n / p;
+  return `Кроме 1 и ${n}, есть ещё делители ${p} и ${q}: ${n} = ${p} · ${q}. Значит число <b>составное</b>.`;
+}
+function genPrime() {
+  const kind = pick(['classify', 'classify', 'factor', 'factor', 'least', 'next', 'test']);
+  if (kind === 'classify') {
+    const n = pick([1, 1, 2, 4, 9, 25, 49, ri(2, 100), ri(2, 100)]);
+    const ans = n === 1 ? 'не простое и не составное' : isPrime(n) ? 'простое' : 'составное';
+    return {
+      q: `Какое это число: <b>${n}</b>?`, answer: ans,
+      options: ['простое', 'составное', 'не простое и не составное'], same: v => v === ans,
+      diagnose: () => primeEvidence(n),
+      solution: `<p>Считаем натуральные делители. У простого числа их ровно два: 1 и само число.</p>
+        <p>${primeEvidence(n)}</p>${isPrime(n) && n > 3 ? `<p class="muted">Проверка возможных простых делителей:<br>${primeTrial(n)} — остатка 0 нет.</p>` : ''}`
+    };
+  }
+  if (kind === 'factor') {
+    let fs, n;
+    do {
+      fs = Array.from({ length: ri(2, 4) }, () => pick([2, 2, 2, 3, 3, 5, 5, 7, 11])).sort((a, b) => a - b);
+      n = factorProduct(fs);
+    } while (n > 240);
+    const ans = fs.join('·'), p = fs[0];
+    let rest = n;
+    const divisions = fs.map(f => { const line = `${rest} : ${f} = ${rest / f}`; rest /= f; return line; });
+    return {
+      q: `Разложи число <b>${n}</b> на простые множители.`, answer: ans,
+      parseAns: parseFactors, same: v => v === ans, wide: true,
+      inputHint: 'Только простые множители, например 2·2·3·7. Можно писать *, × или степень: 2²·3·7. Порядок не важен.',
+      scaffold: { label: `Сначала найди наименьший простой делитель ${n}:`, answer: p,
+        hint: 'Проверяй простые числа по порядку: 2, 3, 5, 7… Наименьший делитель больше 1 всегда простой.' },
+      check: { label: 'Проверка: перемножь все множители своего ответа. Получилось:',
+        compute: v => factorProduct(v.split('·').map(Number)), target: n },
+      diagnose(v) {
+        const got = factorProduct(v.split('·').map(Number));
+        return `Все записанные множители простые, но их произведение ${got}, а не ${n}. Начни с деления ${n} : ${p} = ${n / p} и раскладывай дальше.`;
+      },
+      solution: `<p>Каждый раз делим на наименьший простой делитель:<br>${divisions.join('<br>')}</p>
+        <p>Ответ: <b>${fs.join(' · ')}</b>${new Set(fs).size < fs.length ? ` = <b>${factorHtml(fs)}</b>` : ''}.</p>
+        <p class="muted">Проверка: ${fs.join(' · ')} = ${n} ✓</p>`
+    };
+  }
+  if (kind === 'least') {
+    let n;
+    do { n = ri(4, 200); } while (isPrime(n));
+    const p = primeFactorList(n)[0], q = n / p;
+    const trials = [2, 3, 5, 7, 11].filter(d => d <= p)
+      .map(d => `${n} : ${d} = ${Math.floor(n / d)} (остаток ${n % d})`);
+    return {
+      q: `Найди <b>наименьший простой делитель</b> числа ${n}.`, answer: p,
+      scaffold: { label: `Раздели ${n} на этот делитель. Частное:`, answer: q,
+        hint: `Подбери простое число p так, чтобы ${n} делилось на p без остатка.` },
+      check: { label: `Проверка: ${n} : твой ответ =`, compute: v => v === 0 ? null : n / v, target: q },
+      diagnose(v) {
+        if (v === 1) return '1 — делитель любого числа, но 1 не простое. Начни проверку с 2.';
+        if (!Number.isInteger(v) || v < 2) return 'Делитель здесь ищем среди натуральных чисел, больших 1. Проверяй 2, 3, 5, 7…';
+        if (!isPrime(v)) {
+          const fs = primeFactorList(v);
+          return n % v === 0
+            ? `${v} действительно делитель ${n}, но оно составное: ${v} = ${fs.join(' · ')}. Нужен простой делитель.`
+            : `${v} — составное число (${v} = ${fs.join(' · ')}), и ${n} на него не делится. Проверяй простые по порядку.`;
+        }
+        if (n % v === 0) return `${v} — тоже простой делитель ${n}, но не наименьший: ${n} делится и на ${p}, а ${p} < ${v}.`;
+        return `${v} — простое, но ${n} на него не делится: ${n} : ${v} = ${Math.floor(n / v)} (остаток ${n % v}).`;
+      },
+      solution: `<p>Проверяем простые числа по порядку и останавливаемся на первом нулевом остатке:<br>${trials.join('<br>')}</p>
+        <p>Наименьший простой делитель — <b>${p}</b>: ${n} = ${p} · ${q}.</p>
+        <p class="muted">Проверка: ${p} · ${q} = ${n} ✓</p>`
+    };
+  }
+  if (kind === 'next') {
+    const n = ri(1, 90), ans = nextPrime(n), between = [];
+    for (let x = n + 1; x < ans; x++) {
+      const p = primeFactorList(x)[0];
+      between.push(`${x} = ${p} · ${x / p} — составное`);
+    }
+    return {
+      q: `Какое простое число идёт сразу после числа ${n}?`, answer: ans,
+      diagnose(v) {
+        if (!Number.isInteger(v) || v < 2) return 'Простые числа — натуральные и больше 1. Проверяй следующие натуральные числа по порядку.';
+        if (!isPrime(v)) { const p = primeFactorList(v)[0]; return `${v} — составное: ${v} = ${p} · ${v / p}. Продолжай проверять следующие числа.`; }
+        if (v <= n) return `${v} — простое, но оно не идёт после ${n}. Нужно первое простое среди чисел больше ${n}.`;
+        if (v > ans) return `${v} — простое, но раньше есть ${ans}: ${n} < ${ans} < ${v}. Нужно ближайшее.`;
+        return primeEvidence(ans);
+      },
+      solution: `<p>Идём по числам после ${n} и проверяем каждое:</p>
+        ${between.length ? `<p>${between.join('<br>')}</p>` : ''}
+        <p><b>${ans} — простое</b>: у него только делители 1 и ${ans}. Значит, это ближайшее простое после ${n}.</p>`
+    };
+  }
+  const n = ri(21, 200), ans = isPrime(n) ? 'простое' : 'составное';
+  return {
+    q: `Простое или составное число <b>${n}</b>? Проверь делители только до √${n}.`,
+    answer: ans, options: ['простое', 'составное'], same: v => v === ans,
+    diagnose: () => primeEvidence(n),
+    solution: isPrime(n)
+      ? `<p>Если делитель больше 1 есть, то один из пары не превосходит √${n}. Достаточно проверить простые до ${Math.floor(Math.sqrt(n))}.</p>
+         <p>${primeTrial(n)}<br>Нулевого остатка нет ⇒ <b>${n} — простое</b>.</p>`
+      : `<p>Проверяем простые по порядку: ${n} : ${primeFactorList(n)[0]} = ${n / primeFactorList(n)[0]}.</p>
+         <p>${primeEvidence(n)}</p>`
+  };
+}
+
+// ---------- многочлен и его стандартный вид ----------
+function genPolynomial() {
+  const kind = pick(['combine', 'combine', 'degree', 'standard']);
+  if (kind === 'combine') {
+    const nz = () => { let c; do { c = ri(-6, 6); } while (!c); return c; };
+    let keys, original, answer;
+    do {
+      keys = pick([[{ x: 2 }, { x: 1 }, {}], [{ x: 2, y: 1 }, { x: 1, y: 1 }, {}]]);
+      original = shuffle(keys.flatMap(v => [{ c: nz(), v: { ...v } }, { c: nz(), v: { ...v } }]));
+      answer = polyCanonical(original);
+    } while (polyNormalize(original).length < 2);
+    const vals = keys[0].y ? { x: 2, y: 3 } : { x: 2 };
+    const target = polyEval(original, vals);
+    const groups = keys.map(v => ({
+      v, terms: original.filter(m => sameMono({ c: 1, v: m.v }, { c: 1, v })),
+      result: polyCoeff(answer, v), name: Object.keys(v).length ? monoHtml({ c: 1, v }) : 'свободные члены'
+    }));
+    return {
+      q: `Приведи многочлен к стандартному виду:<br><b>${polyHtmlRaw(original)}</b>`,
+      answer, parseAns: parsePoly, same: v => v === answer, wide: true, formOk: polyFormOk,
+      inputHint: 'Запиши без подобных слагаемых, например 2x^2+3x-5. Порядок членов не важен.',
+      scaffolds: groups.map(g => ({
+        label: Object.keys(g.v).length ? `Что получится в группе с ${g.name}? Коэффициент:` : 'Свободный член:',
+        answer: g.result,
+        hint: `${polyHtmlRaw(g.terms)} — складываем только коэффициенты, буквенная часть не меняется.`
+      })),
+      check: { label: `Проверь подстановкой (${valsText(vals)}): значение твоего ответа =`,
+        target, compute: v => polyEval(parsePoly(v).terms, vals) },
+      diagnose(v) {
+        for (const g of groups) if (polyCoeff(v, g.v) !== g.result)
+          return `Сверь группу «${g.name}»: ${polyHtmlRaw(g.terms)} = ${g.result ? monoHtml({ c: g.result, v: g.v }) : '0'}. Складываются коэффициенты, а показатели не меняются.`;
+        return 'Проверь, что остались только члены с разными буквенными частями и что у каждого сохранён правильный знак.';
+      },
+      solution: `<p>Собираем подобные — у них одинаковые буквенные части:</p>
+        ${groups.map(g => `<p>${polyHtmlRaw(g.terms)} = <b>${g.result ? monoHtml({ c: g.result, v: g.v }) : '0'}</b></p>`).join('')}
+        <p>Стандартный вид: <b>${polyHtml(original)}</b>.</p>
+        <p class="muted">Проверка при ${valsText(vals)}: исходный многочлен = ${target}, ответ = ${polyEval(parsePoly(answer).terms, vals)} ✓</p>`
+    };
+  }
+  if (kind === 'degree') {
+    const high = ri(4, 6), a = ri(1, high - 2), b = high - a, mid = ri(2, high - 1), low = ri(1, mid - 1);
+    const nz = () => pick([-5, -4, -3, -2, 2, 3, 4, 5, 7]);
+    const terms = shuffle([
+      { c: nz(), v: { x: a, y: b } }, { c: nz(), v: { x: mid } },
+      { c: nz(), v: low > 1 ? { x: 1, y: low - 1 } : { x: 1 } }, { c: nz(), v: {} }
+    ]);
+    const degrees = terms.map(m => monoDeg(m));
+    return {
+      q: `Определи степень многочлена <b>${polyHtmlRaw(terms)}</b>.`, answer: high,
+      diagnose(v) {
+        if (v === Math.max(a, b, mid, low)) return `У члена ${monoHtml({ c: 1, v: { x: a, y: b } })} показатели складываются: ${a} + ${b} = ${high}. Степень одночлена — сумма всех показателей, а не самый большой из них.`;
+        if (v === terms.length) return 'Степень — не количество членов. Найди степень каждого одночлена и возьми наибольшую.';
+        if (degrees.includes(v)) return `Такая степень у одного из членов, но нужна <b>наибольшая</b>. У ${monoHtml({ c: 1, v: { x: a, y: b } })} она ${a} + ${b} = ${high}.`;
+        return `Сложи показатели у каждого члена. Наибольшая степень получается у ${monoHtml({ c: 1, v: { x: a, y: b } })}: ${a} + ${b}.`;
+      },
+      solution: `<p>Степень одночлена — сумма показателей всех его букв. Степень многочлена — наибольшая из степеней его членов.</p>
+        <p>${terms.map((m, i) => `${monoHtml(m)} — степень ${degrees[i]}`).join('<br>')}</p>
+        <p>Наибольшая: <b>${high}</b>.</p>`
+    };
+  }
+  const a = ri(2, 7), b = ri(2, 8), c = ri(1, 9), d = ri(2, 7);
+  const correct = polyText([{ c: a, v: { x: 2 } }, { c: b, v: { x: 1 } }, { c, v: {} }]);
+  const like = `${a}x² + ${b}x + ${d}x²`;
+  const nonstandard = `${a} · x · x + ${b}x + ${c}`;
+  const nonpoly = `${a}/x + ${b}x + ${c}`;
+  return {
+    q: 'Какой многочлен записан в <b>стандартном виде</b>?', answer: correct,
+    options: shuffle([correct, like, nonstandard, nonpoly]), same: v => v === correct,
+    diagnose(v) {
+      if (v === like) return `Здесь есть подобные ${a}x² и ${d}x². Их нужно привести: получится ${a + d}x².`;
+      if (v === nonstandard) return `${a} · x · x — ещё не одночлен стандартного вида. Нужно записать ${a}x².`;
+      if (v === nonpoly) return `${a}/x содержит деление на переменную. Такая запись вообще не является многочленом.`;
+      return 'В стандартном виде каждый член — одночлен стандартного вида и подобных членов нет.';
+    },
+    solution: `<p><b>${correct}</b> — стандартный вид: каждый член записан как одночлен стандартного вида, подобных нет.</p>
+      <p>В «${like}» есть подобные; в «${nonstandard}» не приведён первый одночлен; «${nonpoly}» не многочлен из-за деления на x.</p>`
+  };
+}
+
+// ---------- сумма и разность многочленов ----------
+function polyOperationTask(A, B, op) {
+  const changed = op === 'sub' ? B.map(monoNeg) : B;
+  const expanded = [...A, ...changed], answer = polyCanonical(expanded);
+  const groups = [{ x: 2 }, { x: 1 }, {}].map(v => ({
+    v, terms: expanded.filter(m => sameMono({ c: 1, v: m.v }, { c: 1, v })),
+    result: polyCoeff(answer, v), name: Object.keys(v).length ? monoHtml({ c: 1, v }) : 'свободные члены'
+  }));
+  return {
+    q: `Выполни действие и запиши результат в стандартном виде:<br><b>(${polyHtmlRaw(A)}) ${op === 'sub' ? '−' : '+'} (${polyHtmlRaw(B)})</b>`,
+    answer, parseAns: parsePoly, same: v => v === answer, wide: true, formOk: polyFormOk,
+    inputHint: 'Например 3x^2+7x-3. Порядок членов не важен.',
+    scaffolds: groups.map(g => ({
+      label: Object.keys(g.v).length ? `После раскрытия скобок: коэффициент при ${g.name} =` : 'После раскрытия скобок: свободный член =',
+      answer: g.result, hint: `В этой группе: ${polyHtmlRaw(g.terms)}. Складываем коэффициенты со знаками.`
+    })),
+    check: { label: 'Проверь подстановкой x = 2: значение твоего ответа =',
+      target: polyEval(expanded, { x: 2 }), compute: v => polyEval(parsePoly(v).terms, { x: 2 }) },
+    diagnose(v) {
+      if (op === 'sub') {
+        const onlyFirst = polyCanonical([...A, ...B.map((m, i) => i === 0 ? monoNeg(m) : m)]);
+        const added = polyCanonical([...A, ...B]);
+        if (v === onlyFirst) return `Ты поменял знак только у первого члена второй скобки. Минус относится <b>ко всем</b> членам: ${polyHtmlRaw(B.map(monoNeg))}.`;
+        if (v === added) return 'Ты сложил многочлены. При вычитании знак каждого члена второй скобки меняется на противоположный.';
+      }
+      for (const g of groups) if (polyCoeff(v, g.v) !== g.result)
+        return `Сверь группу «${g.name}»: после раскрытия там ${polyHtmlRaw(g.terms)}, значит коэффициент ${g.result}.`;
+      return 'Проверь знак каждого члена после раскрытия и приведи подобные.';
+    },
+    solution: `<p>${op === 'sub' ? 'Минус перед скобкой меняет знак <b>каждого</b> её члена.' : 'Плюс перед скобкой оставляет все знаки без изменений.'}</p>
+      <p>Без скобок: <b>${polyHtmlRaw(expanded)}</b>.</p>
+      ${groups.map(g => `<p>${g.name}: ${polyHtmlRaw(g.terms)} ⇒ <b>${g.result ? monoHtml({ c: g.result, v: g.v }) : '0'}</b></p>`).join('')}
+      <p>Ответ: <b>${polyHtml(expanded)}</b>.</p>
+      <p class="muted">Проверка при x = 2: исходное выражение = ${polyEval(expanded, { x: 2 })}, ответ = ${polyEval(parsePoly(answer).terms, { x: 2 })} ✓</p>`
+  };
+}
+function genPolySum() {
+  const nz = () => pick([-6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6]);
+  const randPoly = () => [{ c: nz(), v: { x: 2 } }, { c: nz(), v: { x: 1 } }, { c: nz(), v: {} }];
+  const kind = pick(['operation', 'operation', 'inverse', 'choice']);
+  if (kind === 'operation') return polyOperationTask(randPoly(), randPoly(), pick(['add', 'sub']));
+  if (kind === 'inverse') {
+    const A = randPoly(), S = randPoly(), changed = A.map(monoNeg), expanded = [...S, ...changed];
+    const answer = polyCanonical(expanded);
+    const groups = [{ x: 2 }, { x: 1 }, {}].map(v => ({
+      v, terms: expanded.filter(m => sameMono({ c: 1, v: m.v }, { c: 1, v })),
+      result: polyCoeff(answer, v), name: Object.keys(v).length ? monoHtml({ c: 1, v }) : 'свободные члены'
+    }));
+    return {
+      q: `Какой многочлен нужно прибавить к <b>${polyHtmlRaw(A)}</b>, чтобы получить <b>${polyHtmlRaw(S)}</b>?`,
+      answer, parseAns: parsePoly, same: v => v === answer, wide: true, formOk: polyFormOk,
+      inputHint: 'Например 3x^2+7x-3. Порядок членов не важен.',
+      scaffolds: groups.map(g => ({
+        label: Object.keys(g.v).length ? `В разности: коэффициент при ${g.name} =` : 'В разности: свободный член =',
+        answer: g.result, hint: `Вычитай по группам: ${polyHtmlRaw(g.terms)}.`
+      })),
+      check: { label: 'Проверка при x = 2: данный многочлен + твой ответ =',
+        target: polyEval(S, { x: 2 }), compute: v => polyEval([...A, ...parsePoly(v).terms], { x: 2 }) },
+      diagnose(v) {
+        if (v === polyCanonical([...S, ...A])) return 'Ты сложил оба многочлена. Неизвестное слагаемое находят вычитанием: сумма минус известное слагаемое.';
+        if (v === polyCanonical([...A, ...S.map(monoNeg)])) return 'Ты вычел в обратном порядке. Нужно <b>результат минус данный многочлен</b>, а не наоборот.';
+        for (const g of groups) if (polyCoeff(v, g.v) !== g.result)
+          return `Сверь группу «${g.name}»: ${polyHtmlRaw(g.terms)}, коэффициент ${g.result}.`;
+        return 'Запиши разность: результат минус данный многочлен. Меняй знак у каждого вычитаемого члена.';
+      },
+      solution: `<p>Неизвестное слагаемое = сумма − известное слагаемое.</p>
+        <p>(${polyHtmlRaw(S)}) − (${polyHtmlRaw(A)}) = ${polyHtmlRaw(expanded)}.</p>
+        ${groups.map(g => `<p>${g.name}: ${polyHtmlRaw(g.terms)} ⇒ <b>${g.result ? monoHtml({ c: g.result, v: g.v }) : '0'}</b></p>`).join('')}
+        <p>Ответ: <b>${polyHtml(expanded)}</b>.</p>
+        <p class="muted">Проверка при x = 2: ${polyEval(A, { x: 2 })} + ${polyEval(parsePoly(answer).terms, { x: 2 })} = ${polyEval(S, { x: 2 })} ✓</p>`
+    };
+  }
+  const a = ri(3, 8), b = ri(1, 6), c = ri(1, 9);
+  const correct = polyText([{ c: a - b, v: { x: 1 } }, { c, v: {} }]);
+  const wrongLast = polyText([{ c: a - b, v: { x: 1 } }, { c: -c, v: {} }]);
+  const added = polyText([{ c: a + b, v: { x: 1 } }, { c: -c, v: {} }]);
+  const allPlus = polyText([{ c: a + b, v: { x: 1 } }, { c, v: {} }]);
+  return {
+    q: `Раскрой скобки: <b>${a}x − (${b}x − ${c})</b>`, answer: correct,
+    options: shuffle([correct, wrongLast, added, allPlus]), same: v => v === correct,
+    diagnose(v) {
+      if (v === wrongLast) return `У ${b}x знак поменялся, а у −${c} — нет. Минус перед скобкой меняет оба: −(${b}x − ${c}) = −${b}x + ${c}.`;
+      if (v === added) return `Перед скобкой минус, поэтому ${b}x вычитается, а не прибавляется. И у −${c} знак тоже меняется.`;
+      if (v === allPlus) return `Перед скобкой минус: должно получиться ${a}x − ${b}x + ${c}, а не сложение всех членов.`;
+      return 'Умножь −1 на каждый член скобки.';
+    },
+    solution: `<p>−(${b}x − ${c}) = −${b}x + ${c}: знак меняется у <b>обоих</b> членов.</p>
+      <p>${a}x − ${b}x + ${c} = <b>${polyHtml([{ c: a - b, v: { x: 1 } }, { c, v: {} }])}</b>.</p>`
+  };
+}
+
+// ---------- умножение одночлена на многочлен ----------
+function genMonoPoly() {
+  const nz = () => pick([-6, -5, -4, -3, -2, 2, 3, 4, 5, 6]);
+  const kind = pick(['multiply', 'multiply', 'choice', 'area']);
+  if (kind === 'multiply') {
+    const M = { c: nz(), v: { x: ri(1, 2) } };
+    const terms = [{ c: nz(), v: { x: 2 } }, { c: nz(), v: { x: 1 } }, { c: nz(), v: {} }];
+    const products = terms.map(t => monoMul(M, t)), answer = polyCanonical(products);
+    return {
+      q: `Выполни умножение: <b>${monoHtml(M)} · (${polyHtmlRaw(terms)})</b>`,
+      answer, parseAns: parsePoly, same: v => v === answer, wide: true, formOk: polyFormOk,
+      inputHint: 'Например 6x^3-8x^2+10x. Порядок членов не важен.',
+      scaffolds: terms.map((t, i) => ({
+        label: `${monoProduct(M, t)} =`, answer: products[i], parse: parseMono, same: v => sameMono(v, products[i]),
+        hint: 'Перемножь коэффициенты, а показатели одинаковых букв сложи. Знак сохраняется по правилам умножения.'
+      })),
+      check: { label: 'Проверь подстановкой x = 2: значение твоего ответа =',
+        target: polyEval(products, { x: 2 }), compute: v => polyEval(parsePoly(v).terms, { x: 2 }) },
+      diagnose(v) {
+        const firstOnly = polyCanonical([products[0], ...terms.slice(1)]);
+        const forgotLast = polyCanonical(products.slice(0, 2));
+        const maxExp = polyCanonical(terms.map(t => ({ c: M.c * t.c, v: { x: Math.max(M.v.x, t.v.x || 0) } })));
+        if (v === firstOnly) return 'Ты умножил только первый член. Одночлен перед скобкой умножается на <b>каждый</b> член многочлена.';
+        if (v === forgotLast) return `Потерян последний член: ${monoProduct(M, terms[2])} = ${monoHtml(products[2])}. Все три произведения должны остаться в ответе.`;
+        if (v === maxExp && maxExp !== answer) return 'При умножении одинаковых букв показатели <b>складывают</b>, а не оставляют наибольший.';
+        if (M.c < 0 && v === polyCanonical(products.map(m => ({ c: -m.c, v: m.v })))) return 'Проверь знаки: минус в одночлене относится к каждому произведению.';
+        for (let i = 0; i < products.length; i++) if (polyCoeff(v, products[i].v) !== products[i].c)
+          return `Проверь отдельно: ${monoProduct(M, terms[i])} = ${monoHtml(products[i])}. Коэффициенты перемножаются, показатели складываются.`;
+        return 'Умножь одночлен на каждый член по очереди, затем проверь знаки и показатели.';
+      },
+      solution: `<p>Одночлен умножаем на <b>каждый</b> член многочлена:</p>
+        ${terms.map((t, i) => `<p>${monoProduct(M, t)} = <b>${monoHtml(products[i])}</b></p>`).join('')}
+        <p>Ответ: <b>${polyHtml(products)}</b>.</p>
+        <p class="muted">Проверка при x = 2: исходное выражение = ${polyEval(products, { x: 2 })}, ответ = ${polyEval(parsePoly(answer).terms, { x: 2 })} ✓</p>`
+    };
+  }
+  if (kind === 'area') {
+    const a = ri(2, 7), b = ri(1, 8);
+    const terms = [{ c: a, v: { x: 1 } }, { c: b, v: {} }], answer = polyCanonical([{ c: a, v: { x: 2 } }, { c: b, v: { x: 1 } }]);
+    return {
+      q: `Одна сторона прямоугольника равна <b>x</b>, другая — <b>${polyHtmlRaw(terms)}</b>. Запиши площадь прямоугольника.`,
+      answer, parseAns: parsePoly, same: v => v === answer, wide: true, formOk: polyFormOk,
+      inputHint: 'Например 3x^2+2x.',
+      check: { label: 'Проверка при x = 2: значение твоей формулы площади =',
+        target: 2 * (2 * a + b), compute: v => polyEval(parsePoly(v).terms, { x: 2 }) },
+      diagnose(v) {
+        if (v === polyCanonical(terms)) return 'Ты переписал вторую сторону. Площадь — произведение сторон: x нужно умножить на каждый член.';
+        if (v === polyCanonical([{ c: a, v: { x: 2 } }, { c: b, v: {} }])) return `Первое произведение верно, но потеряно x · ${b} = ${b}x.`;
+        return `Площадь = x · (${polyHtmlRaw(terms)}). Умножь x и на ${a}x, и на ${b}.`;
+      },
+      solution: `<p>Площадь прямоугольника — произведение сторон: x · (${polyHtmlRaw(terms)}).</p>
+        <p>x · ${a}x = ${a}x²; &nbsp; x · ${b} = ${b}x.</p><p>Ответ: <b>${polyHtml([{ c: a, v: { x: 2 } }, { c: b, v: { x: 1 } }])}</b>.</p>
+        <p class="muted">Проверка при x = 2: стороны 2 и ${2 * a + b}, площадь ${2 * (2 * a + b)} ✓</p>`
+    };
+  }
+  const k = ri(2, 5), a = ri(2, 6), b = ri(1, 7), c = ri(1, 8), M = { c: -k, v: { x: 1 } };
+  const terms = [{ c: a, v: { x: 2 } }, { c: -b, v: { x: 1 } }, { c, v: {} }];
+  const products = terms.map(t => monoMul(M, t));
+  const correct = polyText(products);
+  const firstOnly = polyText([products[0], ...terms.slice(1)]);
+  const noMinus = polyText(products.map(m => monoNeg(m)));
+  const wrongExp = polyText([{ c: products[0].c, v: { x: 2 } }, ...products.slice(1)]);
+  return {
+    q: `Выбери верное равенство для <b>${monoHtml(M)} · (${polyHtmlRaw(terms)})</b>.`, answer: correct,
+    options: shuffle([correct, firstOnly, noMinus, wrongExp]), same: v => v === correct,
+    diagnose(v) {
+      if (v === firstOnly) return 'Умножен только первый член. Нужно найти произведения со всеми тремя членами.';
+      if (v === noMinus) return `У ${monoHtml(M)} коэффициент отрицательный. Он влияет на знак каждого произведения.`;
+      if (v === wrongExp) return `В первом произведении x · x² = x³: показатели складываются.`;
+      return 'Проверь каждое из трёх произведений отдельно: коэффициент, знак, показатель.';
+    },
+    solution: `<p>${terms.map((t, i) => `${monoProduct(M, t)} = ${monoHtml(products[i])}`).join('<br>')}</p>
+      <p>Правильно: <b>${polyHtml(products)}</b>.</p>`
+  };
+}
+
+// ---------- вынесение общего множителя за скобки ----------
+function commonFactorCase() {
+  const nz = () => pick([-7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7]);
+  let M, inner, original;
+  do {
+    M = { c: pick([2, 3, 4, 5, 6]), v: {} };
+    const p = ri(0, 2);
+    if (p) M.v.x = p;
+    inner = [{ c: nz(), v: { x: 2 } }, { c: nz(), v: { x: 1 } }, { c: nz(), v: {} }];
+    original = inner.map(t => monoMul(M, t));
+  } while (inner.reduce((g, t) => gcd(g, Math.abs(t.c)), 0) !== 1);
+  return { M, inner, original };
+}
+function genFactorOut() {
+  const kind = pick(['factor', 'factor', 'inside', 'choice']);
+  if (kind === 'choice') {
+    let M, inner, original;
+    do {
+      const c = commonFactorCase();
+      M = { ...c.M, v: { x: ri(1, 2) } }; inner = c.inner; original = inner.map(t => monoMul(M, t));
+    } while (inner.reduce((g, t) => gcd(g, Math.abs(t.c)), 0) !== 1);
+    const onlyCoeffM = { c: M.c, v: {} }, onlyCoeffP = original;
+    const onlyXM = { c: 1, v: { ...M.v } }, onlyXP = original.map(t => ({ c: t.c, v: t.v.x - M.v.x ? { x: t.v.x - M.v.x } : {} }));
+    const correct = factoredText(M, inner), onlyCoeff = factoredText(onlyCoeffM, onlyCoeffP);
+    const onlyX = factoredText(onlyXM, onlyXP), notDivided = factoredText(M, original);
+    return {
+      q: `В каком равенстве вынесен <b>наибольший</b> общий множитель: <b>${polyHtmlRaw(original)}</b>?`,
+      answer: correct, options: shuffle([correct, onlyCoeff, onlyX, notDivided]), same: v => v === correct,
+      diagnose(v) {
+        if (v === onlyCoeff) return `Коэффициент ${M.c} вынесен, но общая буквенная часть ${monoHtml({ c: 1, v: M.v })} осталась внутри. Нужно вынести и её.`;
+        if (v === onlyX) return `Буква вынесена, но коэффициенты ещё имеют общий делитель ${M.c}. Вынести нужно ${monoHtml(M)}.`;
+        if (v === notDivided) return 'Вынести множитель — разделить на него <b>каждый</b> член в скобках, а не переписать исходный многочлен.';
+        return 'Проверь, что вынесены НОД коэффициентов и наименьший показатель буквы, а каждый член разделён на них.';
+      },
+      solution: `<p>НОД коэффициентов — ${M.c}, наименьший показатель x — ${M.v.x}. Выносим ${monoHtml(M)}.</p>
+        <p>${original.map((t, i) => `${monoHtml(t)} : ${monoHtml(M)} = ${monoHtml(inner[i])}`).join('<br>')}</p>
+        <p>Ответ: <b>${factoredHtml(M, inner)}</b>.</p>`
+    };
+  }
+  const { M, inner, original } = commonFactorCase();
+  const p = M.v.x || 0, answer = factoredValue(M, inner);
+  if (kind === 'inside') return {
+    q: `Допиши равенство: <b>${polyHtmlRaw(original)} = ${monoHtml(M)} · ( ? )</b>`,
+    answer: polyCanonical(inner), parseAns: parsePoly, same: v => v === polyCanonical(inner), wide: true, formOk: polyFormOk,
+    inputHint: 'В скобках нужен многочлен, например x^2-2x+3.',
+    scaffolds: original.map((t, i) => ({
+      label: `${monoHtml(t)} : ${monoHtml(M)} =`, answer: inner[i], parse: parseMono, same: v => sameMono(v, inner[i]),
+      hint: 'Коэффициенты делим, показатели одинаковых букв вычитаем.'
+    })),
+    check: { label: `Проверка при x = 2: ${monoHtml(M)} · твой ответ =`,
+      target: polyEval(original, { x: 2 }), compute: v => polyEval(parsePoly(v).terms.map(t => monoMul(M, t)), { x: 2 }) },
+    diagnose(v) {
+      if (v === polyCanonical(original)) return `Ты переписал исходный многочлен. Каждый его член нужно разделить на ${monoHtml(M)}.`;
+      for (let i = 0; i < inner.length; i++) if (polyCoeff(v, inner[i].v) !== inner[i].c)
+        return `Проверь деление: ${monoHtml(original[i])} : ${monoHtml(M)} = ${monoHtml(inner[i])}.`;
+      return 'Раздели на вынесенный одночлен каждый член: коэффициенты делим, показатели вычитаем.';
+    },
+    solution: `<p>Делим каждый член на ${monoHtml(M)}:</p>
+      <p>${original.map((t, i) => `${monoHtml(t)} : ${monoHtml(M)} = ${monoHtml(inner[i])}`).join('<br>')}</p>
+      <p>${polyHtmlRaw(original)} = <b>${factoredHtml(M, inner)}</b>.</p>`
+  };
+  return {
+    q: `Вынеси <b>наибольший</b> общий множитель за скобки: <b>${polyHtmlRaw(original)}</b>`,
+    answer, parseAns: parseFactored, same: v => v === answer, wide: true,
+    inputHint: 'Например 4x*(x^2-2x+3). Скобки обязательны.',
+    scaffolds: [
+      { label: `НОД коэффициентов ${original.map(t => t.c).join(', ')}:`, answer: M.c,
+        hint: 'Найди наибольший натуральный делитель всех коэффициентов, не обращая внимания на знаки.' },
+      { label: 'Наименьший показатель x среди всех членов:', answer: p,
+        hint: p ? 'Общая буквенная часть имеет наименьший показатель среди членов.' : 'Есть член без x, поэтому наименьший показатель 0.' },
+      { label: `Первый член после деления на ${monoHtml(M)}:`, answer: inner[0], parse: parseMono, same: v => sameMono(v, inner[0]),
+        hint: `${monoHtml(original[0])} : ${monoHtml(M)}. Коэффициент делим, показатели вычитаем.` }
+    ],
+    check: { label: 'Проверка при x = 2: раскрой скобки в своём ответе. Значение =',
+      target: polyEval(original, { x: 2 }),
+      compute: v => { const f = parseFactored(v); return polyEval(f.poly.terms.map(t => monoMul(f.mono, t)), { x: 2 }); } },
+    diagnose(v) {
+      const onlyCoeff = factoredValue({ c: M.c, v: {} }, original);
+      const onlyX = factoredValue({ c: 1, v: p ? { x: p } : {} }, original.map(t => ({ c: t.c, v: p && t.v.x - p ? { x: t.v.x - p } : {} })));
+      if (p && v === onlyCoeff) return `Ты вынес только коэффициент ${M.c}. Общую буквенную часть ${monoHtml({ c: 1, v: M.v })} тоже нужно вынести.`;
+      if (M.c > 1 && v === onlyX) return `Буквенная часть вынесена, но коэффициенты имеют общий делитель ${M.c}. Нужен множитель ${monoHtml(M)}.`;
+      const f = parseFactored(v);
+      for (let i = 0; i < inner.length; i++) if (polyCoeff(f.poly.value, inner[i].v) !== inner[i].c)
+        return `Проверь деление: ${monoHtml(original[i])} : ${monoHtml(M)} = ${monoHtml(inner[i])}.`;
+      return `Вынести нужно ${monoHtml(M)}, а затем разделить на него каждый член.`;
+    },
+    solution: `<p>НОД коэффициентов — ${M.c}; наименьший показатель x — ${p}. Выносим <b>${monoHtml(M)}</b>.</p>
+      <p>${original.map((t, i) => `${monoHtml(t)} : ${monoHtml(M)} = ${monoHtml(inner[i])}`).join('<br>')}</p>
+      <p>Ответ: <b>${factoredHtml(M, inner)}</b>.</p>
+      <p class="muted">Проверка: раскрытие скобок даёт ${polyHtmlRaw(original)} ✓</p>`
+  };
+}
+
+// ---------- умножение многочлена на многочлен ----------
+function polyPowerMistake(terms) {
+  return terms.map(m => {
+    const v = {};
+    let c = m.c;
+    for (const k of monoKeys(m)) { c *= m.v[k]; v[k] = 1; }
+    return { c: round6(c), v };
+  });
+}
+function polyMultiplyTask(A, B, area = false) {
+  const rows = A.map(a => B.map(b => monoMul(a, b))), products = rows.flat();
+  const answer = polyCanonical(products), vals = { x: 2 }, target = polyEval(products, vals);
+  const groups = polyNormalize(products).map(m => ({ v: m.v, result: m.c }));
+  const expression = `(${polyHtmlRaw(A)}) · (${polyHtmlRaw(B)})`;
+  const wrongPowers = polyCanonical(polyPowerMistake(products));
+  return {
+    q: area
+      ? `Стороны прямоугольника равны <b>${polyHtmlRaw(A)}</b> и <b>${polyHtmlRaw(B)}</b>. Запиши его площадь в стандартном виде.`
+      : `Выполни умножение и запиши результат в стандартном виде:<br><b>${expression}</b>`,
+    answer, parseAns: parsePoly, same: v => v === answer, wide: true, formOk: polyFormOk,
+    inputHint: 'Например x^2+5x+6. Порядок членов не важен.',
+    scaffolds: rows.map((row, i) => ({
+      label: `${A[i].c < 0 ? monoParen(A[i]) : monoHtml(A[i])} · (${polyHtmlRaw(B)}) =`,
+      answer: polyCanonical(row), parse: parsePoly, same: v => v === polyCanonical(row), reject: polyFormOk, wide: true,
+      inputHint: 'Запиши все произведения через + и −, например x^2+2x.',
+      hint: `Умножь ${monoHtml(A[i])} отдельно на каждый из ${B.length} членов второй скобки. Коэффициенты перемножай, показатели складывай.`
+    })),
+    check: { label: 'Проверь подстановкой x = 2: значение твоего ответа =',
+      target, compute: v => polyEval(parsePoly(v).terms, vals) },
+    diagnose(v, p) {
+      const endOnly = polyCanonical([products[0], products[products.length - 1]]);
+      if (v === endOnly) return 'Найдены только произведения первых и последних членов. Каждый член первой скобки нужно умножить на <b>каждый</b> член второй.';
+      if (v === monoTyped(products[0])) return 'Найдено только первое произведение. Продолжи: у каждого члена первой скобки должно быть произведение с каждым членом второй.';
+      for (let i = 0; i < products.length; i++) {
+        if (v === polyCanonical(products.filter((_, j) => j !== i)))
+          return `Потерян член ${monoHtml(products[i])}. Проверь произведение ${monoProduct(A[Math.floor(i / B.length)], B[i % B.length])}: все ${products.length} произведений должны участвовать в ответе.`;
+      }
+      const flipped = products.map(monoNeg);
+      if (v === polyCanonical(flipped)) return 'Знаки изменились у всех произведений. Перемножай коэффициенты вместе со знаками: минус на минус даёт плюс.';
+      for (let i = 0; i < products.length; i++) {
+        if (v === polyCanonical(products.map((m, j) => i === j ? monoNeg(m) : m)))
+          return `Проверь знак в произведении ${monoProduct(A[Math.floor(i / B.length)], B[i % B.length])} = ${monoHtml(products[i])}. Знак относится к каждому множителю.`;
+      }
+      if (v === wrongPowers && wrongPowers !== answer) return 'При умножении одинаковых букв показатели складываются. Показатель не превращается в множитель: x · x = x², а не 2x.';
+      if (p && p.terms && polyNormalize(p.terms).length !== p.terms.length)
+        return 'Произведения найдены, но подобные ещё не приведены. Сложи коэффициенты членов с одинаковой буквенной частью.';
+      for (const g of groups) if (polyCoeff(v, g.v) !== g.result)
+        return `Сверь группу с буквенной частью ${Object.keys(g.v).length ? monoHtml({ c: 1, v: g.v }) : 'без букв'}: после приведения подобных коэффициент должен быть ${g.result}.`;
+      return 'Запиши все произведения по строкам, затем приведи подобные. Проверь коэффициенты, знаки и показатели.';
+    },
+    solution: `${area ? `<p>Площадь прямоугольника — произведение сторон: <b>S = ${expression}</b>.</p>` : ''}
+      <p>Умножаем каждый член первой скобки на каждый член второй:</p>
+      ${rows.map((row, i) => `<p>${B.map((b, j) => `${monoProduct(A[i], b)} = ${monoHtml(row[j])}`).join('<br>')}</p>`).join('')}
+      <p>Без скобок: <b>${polyHtmlRaw(products)}</b>.</p>
+      <p>После приведения подобных: <b>${polyHtml(products)}</b>.</p>
+      <p class="muted">Проверка при x = 2: исходное выражение = ${target}, ответ = ${polyEval(parsePoly(answer).terms, vals)} ✓</p>`
+  };
+}
+function genPolyMul() {
+  const nz = (from = 1, to = 5) => pick(Array.from({ length: to - from + 1 }, (_, i) => i + from).flatMap(n => [n, -n]));
+  const kind = pick(['multiply', 'multiply', 'choice', 'area']);
+  if (kind === 'multiply') {
+    const A = [{ c: nz(1, 3), v: { x: 1 } }, { c: nz(), v: {} }];
+    const trinomial = pick([true, false]);
+    const B = trinomial
+      ? [{ c: nz(1, 3), v: { x: 2 } }, { c: nz(), v: { x: 1 } }, { c: nz(), v: {} }]
+      : [{ c: nz(1, 3), v: { x: 1 } }, { c: nz(), v: {} }];
+    return polyMultiplyTask(A, B);
+  }
+  if (kind === 'area') {
+    const A = [{ c: ri(1, 3), v: { x: 1 } }, { c: ri(1, 7), v: {} }];
+    const B = [{ c: ri(1, 3), v: { x: 1 } }, { c: ri(1, 7), v: {} }];
+    return polyMultiplyTask(A, B, true);
+  }
+  let A, B, products, correct, endOnly, wrongSign, wrongPowers;
+  do {
+    A = [{ c: 1, v: { x: 1 } }, { c: nz(), v: {} }];
+    B = [{ c: 1, v: { x: 1 } }, { c: nz(), v: {} }];
+    products = A.flatMap(a => B.map(b => monoMul(a, b)));
+    correct = polyText(products);
+    endOnly = polyText([products[0], products[3]]);
+    wrongSign = polyText(products.map((m, i) => i === 1 ? monoNeg(m) : m));
+    wrongPowers = polyText(polyPowerMistake(products));
+  } while (new Set([correct, endOnly, wrongSign, wrongPowers]).size !== 4);
+  return {
+    q: `Выбери верное равенство для <b>(${polyHtmlRaw(A)}) · (${polyHtmlRaw(B)})</b>.`,
+    answer: correct, options: shuffle([correct, endOnly, wrongSign, wrongPowers]), same: v => v === correct,
+    diagnose(v) {
+      if (v === endOnly) return 'Здесь перемножены только первые и последние члены. Нужны все четыре произведения, включая два средних.';
+      if (v === wrongSign) return 'Проверь знак второго произведения: коэффициенты перемножаются вместе со своими знаками.';
+      if (v === wrongPowers) return 'В первом произведении x · x = x², а не 2x. Показатели складываются, а не превращаются в коэффициент.';
+      return 'Перемножь каждый член первой скобки с каждым членом второй, затем приведи подобные.';
+    },
+    solution: `<p>${A.map((a, i) => B.map((b, j) => `${monoProduct(a, b)} = ${monoHtml(products[i * 2 + j])}`).join('<br>')).join('</p><p>')}</p>
+      <p>После приведения подобных: <b>${polyHtml(products)}</b>.</p>`
+  };
+}
+
+// ---------- разложение на множители способом группировки ----------
+function groupingCase(type) {
+  const nz = () => pick([-6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6]);
+  let a, b;
+  do { a = nz(); b = nz(); } while (a === b || (type === 'twoVars' && a + b === 0));
+  const F = type === 'oneVar'
+    ? [{ c: 1, v: { x: 1 } }, { c: a, v: {} }]
+    : [{ c: a, v: {} }, { c: b, v: {} }];
+  const G = type === 'oneVar'
+    ? [{ c: 1, v: { x: 1 } }, { c: b, v: {} }]
+    : [{ c: 1, v: { x: 1 } }, { c: 1, v: { y: 1 } }];
+  const rows = F.map(f => G.map(g => monoMul(f, g))), original = rows.flat();
+  const vals = { x: 2, y: 3 };
+  return { F, G, rows, original, vals, target: polyEval(original, vals), answer: groupedValue(F, G) };
+}
+function groupingScaffolds(c) {
+  return c.rows.map((row, i) => ({
+    label: `Вынеси ${monoHtml(c.F[i])} из пары ${polyHtmlRaw(row)}:`,
+    answer: factoredValue(c.F[i], c.G), parse: parseFactored, same: v => v === factoredValue(c.F[i], c.G), wide: true,
+    inputHint: `Например ${factoredValue(c.F[i], c.G)}. Скобки обязательны.`,
+    hint: `Раздели каждый член пары на ${monoHtml(c.F[i])}. В обеих парах должна получиться одинаковая скобка.`
+  }));
+}
+function groupingSolution(c) {
+  const tail = factoredHtml({ c: Math.abs(c.F[1].c), v: c.F[1].v }, c.G);
+  return `<p>Группируем первые два и последние два члена. В каждой паре выносим свой одночлен:</p>
+    ${c.rows.map((row, i) => `<p>${polyHtmlRaw(row)} = <b>${factoredHtml(c.F[i], c.G)}</b></p>`).join('')}
+    <p>Теперь общая скобка — <b>${polyHtml(c.G)}</b>. Выносим её целиком:</p>
+    <p>${factoredHtml(c.F[0], c.G)} ${c.F[1].c < 0 ? '−' : '+'} ${tail} = <b>${groupedHtml(c.F, c.G)}</b>.</p>
+    <p class="muted">Проверка при ${valsText(c.vals)}: исходный многочлен = ${c.target}, раскрытый ответ = ${polyEval(groupedTerms(c.answer), c.vals)} ✓</p>`;
+}
+function genGrouping() {
+  const kind = pick(['factor', 'factor', 'inside', 'choice']);
+  const c = groupingCase(kind === 'choice' ? 'twoVars' : pick(['twoVars', 'oneVar']));
+  if (kind === 'choice') {
+    const wrongF = [c.F[0], monoNeg(c.F[1])], wrongG = c.G.map(monoNeg);
+    const crossedF = [c.G[0], c.F[0]], crossedG = [c.G[1], c.F[1]];
+    const correct = groupedText(c.F, c.G), secondSign = groupedText(c.F, wrongG);
+    const firstSign = groupedText(wrongF, c.G), crossed = groupedText(crossedF, crossedG);
+    return {
+      q: `Выбери верное разложение способом группировки:<br><b>${polyHtmlRaw(c.original)}</b>`,
+      answer: correct, options: shuffle([correct, secondSign, firstSign, crossed]), same: v => v === correct,
+      diagnose(v) {
+        if (v === secondSign) return `Общая скобка должна быть ${polyHtml(c.G)}, а знаки внутри неё менять нельзя.`;
+        if (v === firstSign) return `Во второй паре выносим ${monoHtml(c.F[1])} вместе со знаком. После деления должна остаться та же скобка ${polyHtml(c.G)}.`;
+        if (v === crossed) return 'Такие скобки не получаются вынесением одночлена из первых двух и последних двух членов. Сначала сделай две пары по образцу решения.';
+        return 'Вынеси одночлен из каждой пары так, чтобы получились две одинаковые скобки.';
+      },
+      solution: groupingSolution(c)
+    };
+  }
+  if (kind === 'inside') return {
+    q: `Допиши разложение способом группировки:<br><b>${polyHtmlRaw(c.original)} = (${polyHtml(c.F)}) · ( ? )</b>`,
+    answer: polyCanonical(c.G), parseAns: parsePoly, same: v => v === polyCanonical(c.G), wide: true, formOk: polyFormOk,
+    inputHint: 'В скобках нужен многочлен, например x+y.',
+    scaffolds: groupingScaffolds(c),
+    check: { label: `Проверка при ${valsText(c.vals)}: (${polyHtml(c.F)}) · твой ответ =`,
+      target: c.target, compute: v => polyEval(c.F.flatMap(f => parsePoly(v).terms.map(g => monoMul(f, g))), c.vals) },
+    diagnose(v) {
+      if (v === polyCanonical(c.F)) return 'Ты переписал первую скобку. Нужна та общая скобка, которая получилась после вынесения одночлена в каждой паре.';
+      if (v === polyCanonical(c.G.map(monoNeg))) return 'Проверь знаки в общей скобке. При вынесении коэффициентов со знаками скобка остаётся одинаковой в обеих парах.';
+      for (const g of c.G) if (polyCoeff(v, g.v) !== g.c)
+        return `Сверь член ${monoHtml(g)} в общей скобке: он получается после деления каждого члена пары на вынесенный одночлен.`;
+      return `В обеих парах должна остаться скобка ${polyHtml(c.G)}. Проверь деление и знаки.`;
+    },
+    solution: groupingSolution(c)
+  };
+  return {
+    q: `Разложи на множители способом группировки, как в шагах:<br><b>${polyHtmlRaw(c.original)}</b>`,
+    answer: c.answer, parseAns: parseGrouped, same: v => v === c.answer, wide: true, formOk: groupedFormOk,
+    inputHint: 'Например (a+b)*(x+y). Можно без *, порядок скобок не важен.',
+    scaffolds: groupingScaffolds(c),
+    check: { label: `Проверь раскрытием скобок при ${valsText(c.vals)}: значение твоего ответа =`,
+      target: c.target, compute: v => polyEval(groupedTerms(v), c.vals) },
+    diagnose(v) {
+      const F = polyCanonical(c.F), G = polyCanonical(c.G), g = parseGrouped(v);
+      if (!g) return 'Нужны две ненулевые скобки в стандартном виде. Если вынесенный множитель получился нулевым, пересчитай знаки и коэффициенты.';
+      if (v === groupedValue(c.F, c.G.map(monoNeg))) return `Проверь знаки в общей скобке ${polyHtml(c.G)}. Она должна без изменений получиться в обеих парах.`;
+      if (v === groupedValue(c.F, c.G.slice(0, 1))) return `В общей скобке потерян второй член: должно быть ${polyHtml(c.G)}, а не ${monoHtml(c.G[0])}.`;
+      if (g.factors.includes(G) && !g.factors.includes(F)) return `Общая скобка ${polyHtml(c.G)} найдена верно. Во второй должны остаться вынесенные множители ${polyHtml(c.F)}.`;
+      if (g.factors.includes(F) && !g.factors.includes(G)) return `Множители ${polyHtml(c.F)} собраны верно, но общая скобка должна быть ${polyHtml(c.G)}.`;
+      if (polyCanonical(groupedTerms(v)) === polyCanonical(c.original)) return `Равенство может быть верным, но нужен результат именно после группировки: ${groupedHtml(c.F, c.G)}. Сверь вынесенные одночлены и общую скобку.`;
+      return `Сначала получи в каждой паре скобку ${polyHtml(c.G)}, затем вынеси её. Останутся множители ${polyHtml(c.F)} и ${polyHtml(c.G)}.`;
+    },
+    solution: groupingSolution(c)
+  };
+}
+
+// ---------- деление с остатком ----------
+function divisionTask(a, b) {
+  const q = Math.floor(a / b), r = a - b * q, product = b * q;
+  const productText = product < 0 ? `(${fmt(product)})` : fmt(product);
+  return {
+    q: `Найди частное q и остаток r при делении <b>${fmt(a)}</b> на <b>${b}</b>.`,
+    answer: r,
+    scaffolds: [{ label: `Неполное частное q (нужно ${b}q ≤ ${fmt(a)} < ${b}(q + 1)):`,
+      answer: q, hint: `Найди соседние кратные ${b}, между которыми стоит ${fmt(a)}. Для отрицательного a частное может быть отрицательным.` }],
+    inputHint: 'В основное поле впиши остаток r — целое число от 0 до делителя, не включая его.',
+    check: { label: `Проверка: ${b} · (${fmt(q)}) + твой остаток =`, target: a, compute: v => b * q + v },
+    diagnose(v) {
+      if (!Number.isInteger(v)) return 'Остаток — целое число. Используй равенство a = bq + r.';
+      if (v < 0) return `Остаток не может быть отрицательным. Уменьши частное ещё на 1: тогда произведение ${b}q станет меньше делимого, а остаток попадёт в нужные границы.`;
+      if (v >= b) return `Остаток должен быть меньше делителя ${b}. Значит, частное можно увеличить и ещё раз вычесть ${b}.`;
+      if (a < 0 && v === a % b && v !== r) return `Запись ${fmt(a)} = ${b} · (${fmt(Math.trunc(a / b))}) + (${fmt(v)}) неверна: остаток должен быть неотрицательным. Возьми q = ${q}.`;
+      return `Проверь равенство ${fmt(a)} = ${b} · (${fmt(q)}) + r и условие 0 ≤ r < ${b}.`;
+    },
+    solution: `<p>Соседние кратные: <b>${fmt(product)} ≤ ${fmt(a)} < ${fmt(product + b)}</b>, поэтому q = ${q}.</p>
+      <p>Остаток: ${fmt(a)} − ${productText} = <b>${r}</b>.</p>
+      <p>${fmt(a)} = ${b} · (${fmt(q)}) + ${r}, причём <b>0 ≤ ${r} < ${b}</b> ✓</p>`
+  };
+}
+function genRemainderDivision() {
+  const kind = pick(['divide', 'divide', 'product', 'greatest', 'choice']);
+  if (kind === 'product') {
+    const b = ri(3, 9), r1 = ri(1, b - 1), r2 = ri(1, b - 1), product = r1 * r2;
+    const q = Math.floor(product / b), answer = product % b;
+    return {
+      q: `Число a при делении на ${b} даёт остаток ${r1}, а число c — остаток ${r2}. Какой остаток даёт их произведение ac при делении на ${b}?`,
+      answer,
+      scaffolds: [{ label: `Сначала перемножь остатки: ${r1} · ${r2} =`, answer: product,
+        hint: 'Остальные части произведения делятся на делитель, поэтому остаток определяют только r₁ и r₂.' }],
+      check: { label: `Проверка: ${b} · ${q} + твой остаток =`, target: product, compute: v => b * q + v },
+      diagnose(v) {
+        if (v === product && product >= b) return `Произведение остатков найдено, но ${product} ≥ ${b}. Его тоже нужно разделить на ${b} с остатком.`;
+        if (v < 0 || v >= b) return `Остаток обязан быть целым и находиться в границах 0 ≤ r < ${b}.`;
+        return `Раздели произведение ${product} на ${b}: ${product} = ${b} · ${q} + ${answer}.`;
+      },
+      solution: `<p>Если a = ${b}k + ${r1}, c = ${b}p + ${r2}, то все члены ac, кроме ${r1} · ${r2}, делятся на ${b}.</p>
+        <p>${r1} · ${r2} = ${product} = ${b} · ${q} + ${answer}.</p><p>Ответ: <b>${answer}</b>, и 0 ≤ ${answer} < ${b} ✓</p>`
+    };
+  }
+  if (kind === 'greatest') {
+    const b = ri(3, 11), r = ri(0, b - 1), answer = r - b;
+    return {
+      q: `Найди <b>наибольшее целое отрицательное</b> число, которое при делении на ${b} даёт остаток ${r}.`,
+      answer,
+      check: { label: `Следующее число этого класса на ${b} больше. Проверь, что оно уже неотрицательно: твой ответ + ${b} =`,
+        target: r, compute: v => v + b },
+      diagnose(v) {
+        if (!Number.isInteger(v) || (v - r) % b !== 0) return `Нужный остаток дают числа вида ${b}k + ${r}, где k — целое. Проверь: (ответ − ${r}) должно делиться на ${b}.`;
+        if (v >= 0) return 'Нужно отрицательное число. Возьми предыдущий член этого класса — вычти делитель.';
+        if (v + b < 0) return `Остаток верный, но число не наибольшее: ${fmt(v + b)} тоже отрицательно и подходит. Прибавь ${b}.`;
+        return `Ищи среди чисел ${b}k + ${r} такое, которое отрицательно, а после прибавления ${b} становится неотрицательным.`;
+      },
+      solution: `<p>Все такие числа имеют вид ${b}k + ${r}. При k = −1 получаем ${b} · (−1) + ${r} = <b>${fmt(answer)}</b>.</p>
+        <p>Оно отрицательно, а следующее ${fmt(answer)} + ${b} = ${r} уже неотрицательно. Значит, ${fmt(answer)} — наибольшее отрицательное ✓</p>`
+    };
+  }
+  let a, b;
+  if (kind === 'choice') {
+    b = ri(3, 9);
+    const q = -ri(1, 8), r = ri(1, b - 1);
+    a = b * q + r;
+    const trunc = Math.trunc(a / b), truncR = a - b * trunc;
+    const correct = `q = ${q}, r = ${r}`, wrongTrunc = `q = ${trunc}, r = ${truncR}`;
+    const tooBigR = `q = ${q}, r = ${r + b}`, tooLowQ = `q = ${q - 1}, r = ${r + b}`;
+    return {
+      q: `Выбери верные частное и остаток для <b>${fmt(a)} : ${b}</b>. Напомним: a = bq + r и 0 ≤ r < b.`,
+      answer: correct, options: shuffle([correct, wrongTrunc, tooBigR, tooLowQ]), same: v => v === correct,
+      diagnose(v) {
+        if (v === wrongTrunc) return `Здесь остаток ${fmt(truncR)} отрицательный. Для отрицательного делимого бери ближайшее кратное <b>слева</b> на числовой прямой: q = ${q}.`;
+        if (v === tooBigR || v === tooLowQ) return `Остаток ${r + b} не меньше делителя ${b}. Нужно 0 ≤ r < ${b}.`;
+        return 'Проверь оба условия: a = bq + r и 0 ≤ r < b.';
+      },
+      solution: `<p>${fmt(a)} = ${b} · (${q}) + ${r}. Остаток ${r} удовлетворяет 0 ≤ ${r} < ${b}.</p><p>Ответ: <b>q = ${q}, r = ${r}</b>.</p>`
+    };
+  }
+  b = ri(3, 12);
+  const type = pick(['positive', 'negative', 'negative', 'exact']);
+  const q = type === 'positive' ? ri(2, 12) : type === 'negative' ? -ri(1, 10) : pick([-8, -5, -3, 3, 5, 8]);
+  const r = type === 'positive' ? ri(1, b - 1) : type === 'exact' ? 0 : ri(0, b - 1);
+  a = b * q + r;
+  return divisionTask(a, b);
+}
+
 // ---------- геометрия: равенство треугольников ----------
 // Ответ — соответствие вершин: «C₁A₁B₁» читается по порядку токенов (A↔C₁, B↔A₁, C↔B₁),
 // поэтому порядок и есть ответ — по алфавиту его не переставляем.
@@ -3091,6 +3964,380 @@ const MODULES = [
         <li>После разложения сокращай отдельно степени с основанием 2 и отдельно с основанием 3.</li></ul>` },
     oops: [['2⁸ · 3² = 6¹⁶', 'Показатели разные, поэтому в 6¹⁶ объединять нельзя. Считаем отдельно: 2⁸ = 256, 3² = 9, произведение <b>2304</b>.'],
            ['2⁸ · 3² : 48 = 6⁶', '48 = 2⁴ · 3. После сокращения остаётся 2⁴ · 3 = 16 · 3 = <b>48</b>.']] },
+  { id: 'prime', title: 'О простых и составных числах', short: 'Простые числа', gen: genPrime,
+    lesson: {
+      hook: 'Двенадцать клеток можно сложить прямоугольником 3 × 4, а тринадцать — только полоской 1 × 13. Во втором случае новых делителей не находится: такое число называют простым.',
+      examples: [
+        { title: 'считаем делители', problem: 'Чем числа 12 и 13 различаются по делителям?', steps: [
+          { math: '12 = 1 · 12 = 2 · 6 = 3 · 4', why: 'Делители 12: 1, 2, 3, 4, 6, 12. Их больше двух, поэтому 12 — <b>составное</b>.' },
+          { math: '13 = 1 · 13 — других пар нет', why: 'У 13 ровно два натуральных делителя: 1 и 13. Поэтому 13 — <b>простое</b>.' },
+          { try: { label: 'Сколько натуральных делителей у числа 7?', answer: 2, hint: '7 = 1 · 7. Других натуральных делителей нет.' }, math: 'У 7 два делителя: 1 и 7 ⇒ 7 простое.' },
+          { try: { label: 'А число 9 — простое или составное?', parse: parseWord, answer: 'составное', same: v => v === 'составное',
+                   inputHint: 'Напиши одно слово: простое или составное.', hint: '9 = 3 · 3, поэтому кроме 1 и 9 есть делитель 3.' },
+            math: '9 = 3 · 3 ⇒ делители 1, 3, 9 ⇒ 9 составное.' }] },
+        { title: 'особые числа 1 и 2', problem: 'Почему 1 не простое, а 2 — простое?', steps: [
+          { think: true, math: 'У 1 делитель только один: сама 1.', why: '«Делится на 1 и само себя» для 1 — это одна и та же запись, а не два разных делителя. Поэтому <b>1 не простое и не составное</b>.' },
+          { math: 'У 2 делители 1 и 2 — ровно два.', why: 'Значит, 2 — простое. Это единственное чётное простое: каждое большее чётное делится ещё и на 2.' },
+          { try: { label: 'Сколько натуральных делителей у числа 1?', answer: 1, hint: 'Только один: 1.' }, math: 'У 1 один делитель ⇒ оно вне обеих групп.' },
+          { try: { label: 'Число 2 — простое или составное?', parse: parseWord, answer: 'простое', same: v => v === 'простое',
+                   inputHint: 'Напиши одно слово.', hint: 'У 2 ровно два делителя: 1 и 2.' }, math: '2 — простое, хотя и чётное.' }] },
+        { title: 'нашли делитель — число составное', problem: 'Простое ли число 51?', steps: [
+          { math: '51 оканчивается на 1 — на 2 не делится. Сумма цифр 5 + 1 = 6 делится на 3.', why: 'Значит, и 51 делится на 3. Признак делимости помогает быстро найти делитель.' },
+          { try: { label: 'Выполни деление: 51 : 3 =', answer: 17, hint: '3 · 17 = 51.' }, math: '51 = 3 · 17' },
+          { try: { label: 'Теперь назови число 51: простое или составное?', parse: parseWord, answer: 'составное', same: v => v === 'составное',
+                   inputHint: 'Напиши одно слово.', hint: 'У 51 есть делители 3 и 17, кроме 1 и 51.' },
+            math: 'У 51 минимум четыре делителя: 1, 3, 17, 51 ⇒ составное.' }] },
+        { title: 'если делитель не находится', problem: 'Простое ли число 53?', steps: [
+          { math: '7² = 49 < 53 < 64 = 8²', why: 'Если у 53 есть делитель больше 1, то один из пары не больше √53. Поэтому достаточно проверить простые 2, 3, 5, 7.' },
+          { math: '53 : 2 = 26 (ост. 1)<br>53 : 3 = 17 (ост. 2)<br>53 : 5 = 10 (ост. 3)', why: 'Нулевого остатка пока нет.' },
+          { try: { label: 'Какое последнее простое осталось проверить?', answer: 7, hint: 'Следующее после 7 простое — 11, но 11² = 121 > 53.' },
+            math: '53 : 7 = 7 (ост. 4)' },
+          { try: { label: 'Нулевых остатков нет. Число 53 простое или составное?', parse: parseWord, answer: 'простое', same: v => v === 'простое',
+                   inputHint: 'Напиши одно слово.', hint: 'Все возможные простые делители до √53 проверены, ни один не подошёл.' },
+            math: '53 — простое: других делителей, кроме 1 и 53, нет.' }] },
+        { title: 'разложение на простые множители', problem: 'Разложи 84 на простые множители.', steps: [
+          { math: 'Начинаем с наименьшего простого делителя и идём до единицы.', why: 'После каждого деления смотрим уже на новое частное.' },
+          { try: { label: '84 : 2 =', answer: 42, hint: '84 = 2 · 42.' }, math: '84 : 2 = 42' },
+          { try: { label: 'Теперь 42 : 2 =', answer: 21, hint: '42 = 2 · 21.' }, math: '42 : 2 = 21' },
+          { try: { label: '21 : 3 =', answer: 7, hint: '21 = 3 · 7.' }, math: '21 : 3 = 7, а 7 : 7 = 1' },
+          { try: { label: 'Собери всё разложение: 84 =', parse: parseFactors, answer: '2·2·3·7', same: v => v === '2·2·3·7', wide: true,
+                   inputHint: 'Запиши 2·2·3·7 (можно 2*2*3*7 или 2²·3·7).', hint: 'Мы делили на 2, ещё на 2, затем на 3 и на 7.' },
+            math: '84 = 2 · 2 · 3 · 7 = 2² · 3 · 7' },
+          { try: { label: 'Проверка произведением: 2 · 2 · 3 · 7 =', answer: 84, hint: '2 · 2 = 4; 4 · 3 = 12; 12 · 7 = 84.' },
+            math: '2 · 2 · 3 · 7 = 84 ✓', why: 'Все множители простые, произведение совпало — разложение проверено.' }] }],
+      rule: `<ul><li><b>Простое</b> — натуральное число с ровно двумя натуральными делителями: 1 и самим числом.</li>
+        <li><b>Составное</b> — натуральное число, у которого есть другие делители. <b>1 не простое и не составное.</b></li>
+        <li>2 — единственное чётное простое число. Не всякое нечётное простое: 9 = 3 · 3, 51 = 3 · 17.</li>
+        <li>Проверяй простые делители по порядку до √n. Нашёл нулевой остаток — составное; проверил все без нулевого остатка — простое.</li>
+        <li>Разложение проверяй произведением. Все множители должны быть простыми: 84 = 2 · 2 · 3 · 7, а не 2 · 42.</li></ul>` },
+    oops: [['1 — простое число, потому что делится на 1 и само себя',
+            'Для 1 это один и тот же делитель, а не два разных. У простого числа должно быть ровно два натуральных делителя. <b>1 не простое и не составное</b>.'],
+           ['84 = 2 · 42 — разложение на простые множители',
+            '42 — составное: 42 = 2 · 21 = 2 · 3 · 7. Продолжаем, пока все множители не станут простыми: <b>84 = 2 · 2 · 3 · 7</b>. Проверка: 2 · 2 · 3 · 7 = 84.'],
+           ['91 — простое: оно не делится на 2, 3 и 5',
+            'Проверять надо и следующие простые до √91. Число 7 ещё нужно проверить: <b>91 = 7 · 13</b>, значит 91 составное.']] },
+  { id: 'poly', title: 'Многочлен и его стандартный вид', short: 'Многочлены', gen: genPolynomial,
+    lesson: {
+      hook: 'В длинном выражении одни слагаемые можно объединить, а другие — нет. Всё решает <b>буквенная часть</b>: у 4x² и −2x² она одинаковая, а у 4x² и 4x — разная.',
+      examples: [
+        { title: 'многочлен — сумма одночленов', problem: '3x² · 2x + 4x − 5', steps: [
+          { math: 'Это многочлен: три члена — 3x² · 2x, 4x и −5.', why: 'Знак минус относится к следующему члену. Но первый член пока записан произведением, а не одночленом стандартного вида.' },
+          { math: '3x² · 2x = 6x³', why: 'Числа перемножили: 3 · 2 = 6. Одинаковые буквы собрали: x² · x = x³.' },
+          { try: { label: 'Приведи к стандартному виду одночлен: 2a · 3a² =', parse: parseMono,
+                   same: v => sameMono(v, { c: 6, v: { a: 3 } }), inputHint: 'Например 6a^3 или 6a³.', hint: '2 · 3 = 6, а a · a² = a³.' },
+            math: '2a · 3a² = 6a³' },
+          { math: '3x² · 2x + 4x − 5 = <b>6x³ + 4x − 5</b>', why: 'Теперь каждый член — одночлен стандартного вида, и подобных членов нет. Это <b>стандартный вид многочлена</b>.' }] },
+        { title: 'приводим подобные', problem: '4x² + 3x − 2x² + 5x − 7', steps: [
+          { think: true, math: '(4x² − 2x²) + (3x + 5x) − 7', why: 'Подобные имеют <b>одинаковую буквенную часть</b>. Число −7 остаётся отдельно: у него нет буквы.' },
+          { try: { label: 'Коэффициент при x²: 4 − 2 =', answer: 2, hint: '4 − 2 = 2. Буквенная часть x² не меняется.' }, math: '4x² − 2x² = 2x²' },
+          { try: { label: 'Коэффициент при x: 3 + 5 =', answer: 8, hint: '3 + 5 = 8. Показатель у x остаётся 1.' }, math: '3x + 5x = 8x' },
+          { try: { label: 'Запиши весь многочлен в стандартном виде:', parse: parsePoly, answer: '2x^2+8x-7',
+                   same: v => v === '2x^2+8x-7', formOk: polyFormOk, wide: true,
+                   inputHint: 'Например 2x^2+8x-7. Порядок членов не важен.', hint: 'Собери 2x², 8x и −7.' },
+            math: '<b>2x² + 8x − 7</b>' },
+          { try: { label: 'Проверка при x = 1: 2 · 1² + 8 · 1 − 7 =', answer: 3, hint: '2 + 8 − 7 = 3.' },
+            math: 'При x = 1 исходное выражение: 4 + 3 − 2 + 5 − 7 = 3; ответ: 2 + 8 − 7 = 3 ✓' }] },
+        { title: 'знаки и исчезнувшие члены', problem: '5a − 3a² − 2a + 4a² − 1', steps: [
+          { math: '(−3a² + 4a²) + (5a − 2a) − 1', why: 'Каждый знак переносим вместе с его членом. У −3a² знак минус, у 4a² — плюс.' },
+          { try: { label: 'Коэффициент при a²: −3 + 4 =', answer: 1, hint: '−3 + 4 = 1. Коэффициент 1 не пишем: 1a² = a².' }, math: '−3a² + 4a² = a²' },
+          { try: { label: 'Коэффициент при a: 5 − 2 =', answer: 3, hint: '5 − 2 = 3.' }, math: '5a − 2a = 3a' },
+          { try: { label: 'Собери ответ:', parse: parsePoly, answer: 'a^2+3a-1', same: v => v === 'a^2+3a-1', formOk: polyFormOk, wide: true,
+                   inputHint: 'Например a^2+3a-1.', hint: 'Получились a², 3a и −1.' }, math: '<b>a² + 3a − 1</b>' },
+          { math: 'Если коэффициент получился 0, член исчезает: 2x − 2x = 0, и писать 0x не нужно.', why: 'Поэтому в стандартном виде не остаётся нулевых слагаемых.' }] },
+        { title: 'степень многочлена', problem: '7x³y² − 4x⁴ + 2xy − 8', steps: [
+          { math: 'Степень одночлена — <b>сумма</b> показателей всех букв.', why: 'У 7x³y² степень 3 + 2 = 5. У −4x⁴ — 4, у 2xy — 1 + 1 = 2, у числа −8 — 0.' },
+          { try: { label: 'Какова степень члена 7x³y²?', answer: 5, hint: '3 + 2 = 5.' }, math: '7x³y² — пятой степени.' },
+          { try: { label: 'Какова степень всего многочлена?', answer: 5, hint: 'Возьми наибольшую из степеней 5, 4, 2, 0.' },
+            math: '<b>Степень многочлена — 5</b>', why: 'Коэффициент 7 и количество членов на степень не влияют.' }] },
+        { title: 'последняя проверка', problem: '6x² + 4x — стандартный вид?', steps: [
+          { math: 'Каждый член — одночлен стандартного вида: 6x² и 4x.', why: 'Буквенные части x² и x разные, значит подобных нет.' },
+          { try: { label: 'Это многочлен стандартного вида? Ответь да или нет.', parse: parseWord, answer: 'да', same: v => v === 'да',
+                   inputHint: 'Одно слово: да или нет.', hint: 'Оба условия выполнены.' }, math: '<b>Да.</b> А в записи 6x² + 4x + 2x² нужно ещё привести подобные.' }] }],
+      rule: `<ul><li><b>Многочлен</b> — сумма одночленов. Число или один одночлен тоже считают многочленом.</li>
+        <li><b>Стандартный вид:</b> каждый член записан как одночлен стандартного вида и подобных членов нет.</li>
+        <li><b>Подобные</b> имеют одинаковую буквенную часть. Складывай коэффициенты со знаками, буквы и показатели оставляй: 4x² − 2x² = 2x².</li>
+        <li>Коэффициент 1 не пишут: 1a² = a². Нулевой член убирают.</li>
+        <li><b>Степень многочлена</b> — наибольшая степень его членов. У одночлена показатели всех букв складываются.</li>
+        <li>Проверка: подставь одни и те же числа до и после приведения — значения должны совпасть.</li></ul>` },
+    oops: [['2x² + 3x + 5x² — многочлен стандартного вида',
+            'Подобные 2x² и 5x² не приведены. Должно быть <b>7x² + 3x</b>: одинаковая буквенная часть x² позволяет сложить коэффициенты.'],
+           ['5x² + 3x − 2x² + 4 = 8x² + 3x + 4',
+            'Во второй группе не сложение, а 5x² − 2x²: коэффициенты 5 − 2 = 3. Правильно <b>3x² + 3x + 4</b>. Проверка при x = 1: исходное 5 + 3 − 2 + 4 = 10, у Пети 8 + 3 + 4 = 15.'],
+           ['Степень многочлена 2x³y² + 4x равна 3',
+            'У первого члена складывают показатели обеих букв: 3 + 2 = 5. У 4x степень 1. Наибольшая — <b>5</b>.']] },
+  { id: 'polysum', title: 'Сложение и вычитание многочленов', short: 'Сумма многочленов', gen: genPolySum,
+    lesson: {
+      hook: 'Сложить многочлены — прибавить каждый член второго. Вычесть — прибавить <b>противоположный</b> многочлен: минус перед скобкой меняет знак у каждого члена, а не только у первого.',
+      examples: [
+        { title: 'сложение: знаки не меняются', problem: '(3x² + 2x − 5) + (2x² − 4x + 1)', steps: [
+          { math: '3x² + 2x − 5 + 2x² − 4x + 1', why: 'Перед второй скобкой плюс, поэтому просто убираем скобки и сохраняем все знаки.' },
+          { think: true, math: '(3x² + 2x²) + (2x − 4x) + (−5 + 1)', why: 'Собираем подобные по одинаковым буквенным частям. Свободные члены — отдельная группа.' },
+          { try: { label: 'Коэффициент при x²: 3 + 2 =', answer: 5, hint: '3 + 2 = 5.' }, math: '3x² + 2x² = 5x²' },
+          { try: { label: 'Коэффициент при x: 2 − 4 =', answer: -2, hint: '2 − 4 = −2.' }, math: '2x − 4x = −2x' },
+          { try: { label: 'Свободный член: −5 + 1 =', answer: -4, hint: '−5 + 1 = −4.' }, math: '−5 + 1 = −4' },
+          { try: { label: 'Запиши ответ:', parse: parsePoly, answer: '5x^2-2x-4', same: v => v === '5x^2-2x-4', formOk: polyFormOk, wide: true,
+                   inputHint: 'Например 5x^2-2x-4.', hint: 'Собери 5x², −2x и −4.' }, math: '<b>5x² − 2x − 4</b>' },
+          { math: 'Проверка при x = 1: исходное выражение 0 + (−1) = −1; ответ 5 − 2 − 4 = −1 ✓' }] },
+        { title: 'вычитание: минус достаётся каждому', problem: '(5a² + 3a − 2) − (2a² − 4a + 1)', steps: [
+          { think: true, math: '5a² + 3a − 2 − 2a² + 4a − 1', why: 'У 2a² знак стал минусом, у −4a — плюсом, у +1 — минусом. Изменились <b>все три</b>.' },
+          { try: { label: 'Каким станет член −4a после раскрытия? Коэффициент:', answer: 4, hint: '−(−4a) = +4a.' }, math: '−(−4a) = +4a' },
+          { try: { label: 'Свободный член: −2 − 1 =', answer: -3, hint: 'У +1 после раскрытия получается −1.' }, math: '−2 − 1 = −3' },
+          { math: '(5a² − 2a²) + (3a + 4a) − 3 = 3a² + 7a − 3', why: 'Теперь приводим подобные.' },
+          { try: { label: 'Запиши ответ:', parse: parsePoly, answer: '3a^2+7a-3', same: v => v === '3a^2+7a-3', formOk: polyFormOk, wide: true,
+                   inputHint: 'Например 3a^2+7a-3.', hint: '3a², плюс 7a, минус 3.' }, math: '<b>3a² + 7a − 3</b>' },
+          { try: { label: 'Проверка при a = 1: 3 · 1² + 7 · 1 − 3 =', answer: 7, hint: '3 + 7 − 3 = 7.' },
+            math: 'При a = 1 первая скобка = 6, вторая = −1; 6 − (−1) = 7. Ответ тоже 7 ✓' }] },
+        { title: 'частая ловушка', problem: '(4x + 5) − (2x − 3)', steps: [
+          { math: '4x + 5 − 2x + 3', why: 'Меняются оба знака: 2x → −2x, −3 → +3. Если изменить только первый, получится неверный ответ 2x + 2.' },
+          { try: { label: 'Свободный член: 5 − (−3) =', answer: 8, hint: 'Вычесть −3 — прибавить 3: 5 + 3 = 8.' }, math: '5 − (−3) = 8' },
+          { try: { label: 'Весь ответ:', parse: parsePoly, answer: '2x+8', same: v => v === '2x+8', formOk: polyFormOk,
+                   inputHint: 'Например 2x+8.', hint: '4x − 2x = 2x, свободный член 8.' }, math: '<b>2x + 8</b>, а не 2x + 2.' }] },
+        { title: 'наоборот: неизвестное слагаемое', problem: 'Какой многочлен нужно прибавить к 2x + 3, чтобы получить 5x − 1?', steps: [
+          { think: true, math: '(5x − 1) − (2x + 3)', why: 'Неизвестное слагаемое = сумма − известное слагаемое. Не складываем и не меняем порядок вычитания.' },
+          { math: '5x − 1 − 2x − 3 = 3x − 4', why: 'У вычитаемых 2x и +3 знаки изменились.' },
+          { try: { label: 'Запиши неизвестный многочлен:', parse: parsePoly, answer: '3x-4', same: v => v === '3x-4', formOk: polyFormOk,
+                   inputHint: 'Например 3x-4.', hint: '5x − 2x = 3x; −1 − 3 = −4.' }, math: 'Ответ: <b>3x − 4</b>.' },
+          { try: { label: 'Проверка при x = 2: (2x + 3) + (3x − 4) =', answer: 9, hint: '(4 + 3) + (6 − 4) = 7 + 2.' },
+            math: 'При x = 2 получилось 9, и 5x − 1 = 10 − 1 = 9 ✓' }] }],
+      rule: `<ul><li><b>Плюс перед скобкой:</b> знаки всех членов остаются прежними.</li>
+        <li><b>Минус перед скобкой:</b> знак меняется у <b>каждого</b> члена: −(2x² − 4x + 1) = −2x² + 4x − 1.</li>
+        <li>После раскрытия приведи подобные и запиши результат в стандартном виде.</li>
+        <li>Неизвестное слагаемое = сумма − известное слагаемое.</li>
+        <li><b>Проверка:</b> подставь одно и то же число в исходное выражение и ответ. Для неизвестного слагаемого — прибавь ответ к данному многочлену.</li></ul>` },
+    oops: [['(4x + 5) − (2x − 3) = 2x + 2',
+            'Петя поменял знак у 2x, но забыл −3: −(−3) = +3. Поэтому свободный член 5 + 3 = 8, а правильный ответ <b>2x + 8</b>. Проверка при x = 0: исходное 5 − (−3) = 8.'],
+           ['2x² + 3x − (x² − 5x) = 3x² − 2x',
+            'Здесь вычитание, а не сложение: −x² и +5x. Тогда 2x² − x² = x², а 3x + 5x = 8x. Правильно <b>x² + 8x</b>.'],
+           ['Чтобы получить 5x − 1, к 2x + 3 Петя прибавил 7x + 2',
+            'Петя сложил данные многочлены вместо поиска неизвестного слагаемого. Нужно (5x − 1) − (2x + 3) = <b>3x − 4</b>. Проверка: (2x + 3) + (3x − 4) = 5x − 1.']] },
+  { id: 'monopoly', title: 'Умножение одночлена на многочлен', short: 'Одночлен × многочлен', gen: genMonoPoly,
+    lesson: {
+      hook: 'Умножение на скобку похоже на раздачу одинаковых наборов: одночлен нужно умножить на <b>каждый</b> член. Нельзя остановиться после первого или потерять последний.',
+      examples: [
+        { title: 'три члена — три произведения', problem: '2x · (3x² − 4x + 5)', steps: [
+          { math: '2x · 3x² + 2x · (−4x) + 2x · 5', why: 'Это распределительное свойство: a · (b + c) = ab + ac. Сколько членов в скобке, столько произведений находим.' },
+          { try: { label: 'Первое произведение: 2x · 3x² =', parse: parseMono, same: v => sameMono(v, { c: 6, v: { x: 3 } }),
+                   inputHint: 'Например 6x^3.', hint: '2 · 3 = 6; x · x² = x³.' }, math: '2x · 3x² = 6x³' },
+          { try: { label: 'Второе: 2x · (−4x) =', parse: parseMono, same: v => sameMono(v, { c: -8, v: { x: 2 } }),
+                   inputHint: 'Например −8x^2.', hint: '2 · (−4) = −8; x · x = x².' }, math: '2x · (−4x) = −8x²' },
+          { math: 'Третье: 2x · 5 = 10x', why: 'Число 5 тоже является членом многочлена — его нельзя оставить без умножения.' },
+          { try: { label: 'Собери ответ:', parse: parsePoly, answer: '6x^3-8x^2+10x', same: v => v === '6x^3-8x^2+10x', formOk: polyFormOk, wide: true,
+                   inputHint: 'Например 6x^3-8x^2+10x.', hint: 'Собери 6x³, −8x² и 10x.' }, math: '<b>6x³ − 8x² + 10x</b>' },
+          { math: 'Проверка при x = 1: исходное 2 · (3 − 4 + 5) = 8; ответ 6 − 8 + 10 = 8 ✓' }] },
+        { title: 'отрицательный одночлен', problem: '−3a · (2a² − a − 4)', steps: [
+          { math: '−3a · 2a² + (−3a) · (−a) + (−3a) · (−4)', why: 'Минус принадлежит одночлену и участвует в каждом произведении. Минус на минус даёт плюс.' },
+          { try: { label: '(−3a) · (−a) =', parse: parseMono, same: v => sameMono(v, { c: 3, v: { a: 2 } }),
+                   inputHint: 'Например 3a^2.', hint: '−3 · (−1) = 3; a · a = a².' }, math: '(−3a) · (−a) = +3a²' },
+          { try: { label: '(−3a) · (−4) =', parse: parseMono, same: v => sameMono(v, { c: 12, v: { a: 1 } }),
+                   inputHint: 'Например 12a.', hint: '−3 · (−4) = 12, буква a остаётся.' }, math: '(−3a) · (−4) = +12a' },
+          { try: { label: 'Весь ответ:', parse: parsePoly, answer: '-6a^3+3a^2+12a', same: v => v === '-6a^3+3a^2+12a', formOk: polyFormOk, wide: true,
+                   inputHint: 'Например -6a^3+3a^2+12a.', hint: 'Первое произведение −6a³, затем +3a² и +12a.' },
+            math: '<b>−6a³ + 3a² + 12a</b>' }] },
+        { title: 'если у одночлена уже есть степень', problem: '4x² · (2x³ − 3x)', steps: [
+          { math: '4x² · 2x³ = 8x<sup>2+3</sup>', why: 'При умножении одинаковых оснований показатели <b>складывают</b>, а не перемножают.' },
+          { try: { label: 'Какой показатель получился: 2 + 3 =', answer: 5, hint: 'x² · x³ = x⁵.' }, math: '4x² · 2x³ = 8x⁵' },
+          { math: '4x² · (−3x) = −12x³', why: '4 · (−3) = −12; 2 + 1 = 3.' },
+          { try: { label: 'Ответ:', parse: parsePoly, answer: '8x^5-12x^3', same: v => v === '8x^5-12x^3', formOk: polyFormOk,
+                   inputHint: 'Например 8x^5-12x^3.', hint: 'Собери 8x⁵ и −12x³.' }, math: '<b>8x⁵ − 12x³</b>' }] },
+        { title: 'формула площади', problem: 'Стороны прямоугольника x и 3x + 2. Найди площадь.', steps: [
+          { think: true, math: 'S = x · (3x + 2)', why: 'Площадь прямоугольника — произведение сторон. Вторая сторона вся берётся в скобках.' },
+          { math: 'x · 3x = 3x²; &nbsp; x · 2 = 2x', why: 'Умножаем на оба члена.' },
+          { try: { label: 'Запиши площадь:', parse: parsePoly, answer: '3x^2+2x', same: v => v === '3x^2+2x', formOk: polyFormOk,
+                   inputHint: 'Например 3x^2+2x.', hint: '3x² + 2x.' }, math: '<b>S = 3x² + 2x</b>' },
+          { math: 'Проверка при x = 2: стороны 2 и 8, площадь 16. Формула: 3 · 4 + 2 · 2 = 16 ✓' }] }],
+      rule: `<ul><li><b>Одночлен умножается на каждый член многочлена:</b> a · (b + c − d) = ab + ac − ad.</li>
+        <li>В каждом произведении коэффициенты перемножаются, показатели одинаковых букв складываются.</li>
+        <li>Знак одночлена участвует в каждом произведении. Минус на минус даёт плюс.</li>
+        <li>Не теряй свободный член: 2x · 5 = 10x.</li>
+        <li>Проверка: подставь одно и то же число в исходное выражение и ответ.</li></ul>` },
+    oops: [['2x · (3x² − 4x + 5) = 6x³ − 8x² + 5',
+            'Последний член 5 не умножен на 2x. Нужно ещё 2x · 5 = 10x. Правильно <b>6x³ − 8x² + 10x</b>.'],
+           ['−3a · (2a² − a − 4) = −6a³ − 3a² − 12a',
+            'Знаки во втором и третьем произведениях неверные: (−3a) · (−a) = +3a², (−3a) · (−4) = +12a. Правильно <b>−6a³ + 3a² + 12a</b>.'],
+           ['4x² · 2x³ = 8x⁶',
+            'Показатели при умножении складывают, а не перемножают: 2 + 3 = 5. Правильно <b>8x⁵</b>.']] },
+  { id: 'factorout', title: 'Вынесение общего множителя за скобки', short: 'Общий множитель', gen: genFactorOut,
+    lesson: {
+      hook: 'Вынести общий множитель — сделать умножение на многочлен в обратную сторону. Ищем, <b>на что делится каждый член</b>, выносим это, а в скобках записываем результаты деления.',
+      examples: [
+        { title: 'общий множитель — число', problem: '12x + 18', steps: [
+          { math: '12x = 6 · 2x; &nbsp; 18 = 6 · 3', why: 'Оба коэффициента делятся на 6. Это их наибольший общий делитель.' },
+          { try: { label: 'НОД коэффициентов 12 и 18:', answer: 6, hint: 'Делители 12: 1, 2, 3, 4, 6, 12. Какой наибольший подходит и для 18?' }, math: 'Выносим 6.' },
+          { math: '12x : 6 = 2x; &nbsp; 18 : 6 = 3', why: 'В скобках пишем не общие множители, а <b>результаты деления каждого члена</b>.' },
+          { try: { label: 'Запиши разложение:', parse: parseFactored, answer: '6*(2x+3)', same: v => v === '6*(2x+3)',
+                   inputHint: 'Например 6*(2x+3). Скобки обязательны.', hint: 'Вынесли 6, внутри 2x + 3.' }, math: '<b>12x + 18 = 6 · (2x + 3)</b>' },
+          { math: 'Проверка: 6 · (2x + 3) = 12x + 18 ✓', why: 'Раскрытие скобок должно вернуть исходный многочлен.' }] },
+        { title: 'выносим и букву', problem: '6x³ + 9x²', steps: [
+          { math: 'НОД коэффициентов 6 и 9 — 3.', why: 'Но 3 ещё не весь общий множитель: в обоих членах есть и x.' },
+          { math: 'Показатели x: 3 и 2. Наименьший — 2.', why: 'Значит, общая буквенная часть — x². Выносим 3x².' },
+          { try: { label: 'Какой показатель у общей буквенной части?', answer: 2, hint: 'Из показателей 3 и 2 берём наименьший.' }, math: 'Общий множитель: 3x².' },
+          { math: '6x³ : 3x² = 2x; &nbsp; 9x² : 3x² = 3', why: 'Коэффициенты делим, показатели вычитаем: 3 − 2 = 1 и 2 − 2 = 0.' },
+          { try: { label: 'Запиши ответ:', parse: parseFactored, answer: '3x^2*(2x+3)', same: v => v === '3x^2*(2x+3)', wide: true,
+                   inputHint: 'Например 3x^2*(2x+3).', hint: 'Вынесли 3x², внутри 2x + 3.' }, math: '<b>6x³ + 9x² = 3x² · (2x + 3)</b>' }] },
+        { title: 'три члена и разные знаки', problem: '4x³ − 8x² + 12x', steps: [
+          { try: { label: 'НОД коэффициентов 4, −8 и 12:', answer: 4, hint: 'На знаки не смотрим: наибольший общий делитель 4, 8, 12 — это 4.' }, math: 'Числовая часть общего множителя — 4.' },
+          { try: { label: 'Наименьший показатель x:', answer: 1, hint: 'Показатели 3, 2, 1; наименьший 1.' }, math: 'Выносим 4x.' },
+          { try: { label: 'Первый член после деления: 4x³ : 4x =', parse: parseMono, same: v => sameMono(v, { c: 1, v: { x: 2 } }),
+                   inputHint: 'Например x^2.', hint: '4 : 4 = 1, 3 − 1 = 2.' }, math: '4x³ : 4x = x²' },
+          { math: '−8x² : 4x = −2x; &nbsp; 12x : 4x = 3', why: 'Знаки сохраняются при делении на положительный 4x.' },
+          { try: { label: 'Собери ответ:', parse: parseFactored, answer: '4x*(x^2-2x+3)', same: v => v === '4x*(x^2-2x+3)', wide: true,
+                   inputHint: 'Например 4x*(x^2-2x+3).', hint: 'Внутри x² − 2x + 3.' }, math: '<b>4x³ − 8x² + 12x = 4x · (x² − 2x + 3)</b>' },
+          { try: { label: 'Проверка при x = 1: 4 · (1 − 2 + 3) =', answer: 8, hint: 'В скобках 2, умножить на 4.' },
+            math: 'При x = 1 исходное 4 − 8 + 12 = 8, ответ 4 · 2 = 8 ✓' }] },
+        { title: 'после деления буква может исчезнуть', problem: '5a² − 10a', steps: [
+          { math: 'Общий множитель — 5a.', why: 'НОД 5 и 10 — 5, наименьший показатель a — 1.' },
+          { math: '5a² : 5a = a; &nbsp; −10a : 5a = −2', why: 'Во втором результате a нет: 1 − 1 = 0, а a⁰ = 1.' },
+          { try: { label: 'Запиши разложение:', parse: parseFactored, answer: '5a*(a-2)', same: v => v === '5a*(a-2)',
+                   inputHint: 'Например 5a*(a-2).', hint: 'Внутри a − 2.' }, math: '<b>5a² − 10a = 5a · (a − 2)</b>' }] }],
+      rule: `<ul><li>Найди <b>НОД коэффициентов</b> (знаки на НОД не влияют) и <b>наименьший показатель</b> каждой общей буквы.</li>
+        <li>Вынеси полученный одночлен. Для наибольшего общего множителя нельзя взять только его часть.</li>
+        <li><b>Раздели каждый член на вынесенный одночлен</b>: коэффициенты делим, показатели вычитаем.</li>
+        <li>Если показатель стал 0, буква исчезает: x⁰ = 1.</li>
+        <li>Проверка: раскрой скобки — должен получиться исходный многочлен. Можно проверить и подстановкой.</li></ul>` },
+    oops: [['6x³ + 9x² = 3x · (2x² + 3x)',
+            'Множитель 3x общий, но не наибольший: коэффициенты делятся на 3, а наименьший показатель x — 2. Нужно <b>3x² · (2x + 3)</b>.'],
+           ['4x³ − 8x² + 12x = 4x · (x² − 2x)',
+            'Последний член потерян: 12x : 4x = 3. Правильно <b>4x · (x² − 2x + 3)</b>.'],
+           ['12x + 18 = 6 · (2x + 18)',
+            'Первый член разделён на 6, а второй просто переписан. Тоже нужно 18 : 6 = 3. Правильно <b>6 · (2x + 3)</b>.']] },
+  { id: 'polymul', title: 'Умножение многочлена на многочлен', short: 'Многочлен × многочлен', gen: genPolyMul,
+    lesson: {
+      hook: 'Чтобы перемножить две скобки, каждый член первой «встречается» с каждым членом второй. Удобно идти по строкам: сначала умножить первый член на всю вторую скобку, потом следующий — и только затем приводить подобные.',
+      examples: [
+        { title: 'два двучлена — четыре произведения', problem: '(x + 3) · (x + 2)', steps: [
+          { math: 'x · (x + 2) + 3 · (x + 2)', why: 'Сначала x умножаем на всю вторую скобку, затем число 3 — тоже на всю. Получится 2 · 2 = 4 произведения.' },
+          { try: { label: 'Первая строка: x · (x + 2) =', parse: parsePoly, answer: 'x^2+2x', same: v => v === 'x^2+2x', reject: polyFormOk,
+                   inputHint: 'Например x^2+2x.', hint: 'x · x = x² и x · 2 = 2x.' }, math: 'x · (x + 2) = x² + 2x' },
+          { math: '3 · (x + 2) = 3x + 6', why: 'Вторая строка: 3 умножено и на x, и на 2.' },
+          { math: 'x² + 2x + 3x + 6', why: 'Записали все четыре произведения. Теперь 2x и 3x — подобные, их нужно объединить.' },
+          { try: { label: 'Коэффициент при x: 2 + 3 =', answer: 5, hint: 'Буквенная часть x не меняется.' }, math: '2x + 3x = 5x' },
+          { try: { label: 'Запиши ответ в стандартном виде:', parse: parsePoly, answer: 'x^2+5x+6', same: v => v === 'x^2+5x+6', formOk: polyFormOk,
+                   inputHint: 'Например x^2+5x+6.', hint: 'Остаются x², 5x и 6.' }, math: '<b>x² + 5x + 6</b>' },
+          { math: 'Проверка при x = 1: исходное (1 + 3) · (1 + 2) = 12; ответ 1 + 5 + 6 = 12 ✓' }] },
+        { title: 'знаки в каждом произведении', problem: '(2x − 3) · (x − 4)', steps: [
+          { math: '2x · x + 2x · (−4) + (−3) · x + (−3) · (−4)', why: 'Минус переносим вместе с членом. Здесь два члена второй скобки: x и −4.' },
+          { try: { label: 'Второе произведение: 2x · (−4) =', parse: parseMono, same: v => sameMono(v, { c: -8, v: { x: 1 } }),
+                   inputHint: 'Например -8x.', hint: '2 · (−4) = −8, буква x остаётся.' }, math: '2x · (−4) = −8x' },
+          { try: { label: 'Последнее произведение: (−3) · (−4) =', answer: 12, hint: 'Минус на минус даёт плюс.' }, math: '(−3) · (−4) = +12' },
+          { math: '2x² − 8x − 3x + 12 = 2x² − 11x + 12', why: 'Средние члены подобные: −8 − 3 = −11. Последний член остаётся положительным.' },
+          { try: { label: 'Запиши весь ответ:', parse: parsePoly, answer: '2x^2-11x+12', same: v => v === '2x^2-11x+12', formOk: polyFormOk,
+                   inputHint: 'Например 2x^2-11x+12.', hint: '2x², затем −11x, затем +12.' }, math: '<b>2x² − 11x + 12</b>' }] },
+        { title: 'двучлен на трёхчлен', problem: '(x + 2) · (x² − 3x + 1)', steps: [
+          { math: 'x · (x² − 3x + 1) + 2 · (x² − 3x + 1)', why: 'Теперь в каждой строке по три произведения, всего 2 · 3 = 6.' },
+          { math: 'Первая строка: x³ − 3x² + x', why: 'x · x² = x³, x · (−3x) = −3x², x · 1 = x.' },
+          { try: { label: 'Вторая строка: 2 · (x² − 3x + 1) =', parse: parsePoly, answer: '2x^2-6x+2', same: v => v === '2x^2-6x+2', reject: polyFormOk,
+                   inputHint: 'Например 2x^2-6x+2.', hint: 'Умножь 2 на x², на −3x и на 1.' }, math: '2 · (x² − 3x + 1) = 2x² − 6x + 2' },
+          { think: true, math: 'x³ + (−3x² + 2x²) + (x − 6x) + 2', why: 'Собираем подобные по одинаковым буквенным частям. У x³ и числа 2 пары нет.' },
+          { try: { label: 'Коэффициент при x²: −3 + 2 =', answer: -1, hint: '−3 + 2 = −1. Коэффициент −1 записываем просто минусом: −x².' }, math: '−3x² + 2x² = −x²' },
+          { try: { label: 'Коэффициент при x: 1 − 6 =', answer: -5, hint: '1 − 6 = −5.' }, math: 'x − 6x = −5x' },
+          { try: { label: 'Ответ в стандартном виде:', parse: parsePoly, answer: 'x^3-x^2-5x+2', same: v => v === 'x^3-x^2-5x+2', formOk: polyFormOk, wide: true,
+                   inputHint: 'Например x^3-x^2-5x+2.', hint: 'Собери x³, −x², −5x и +2.' }, math: '<b>x³ − x² − 5x + 2</b>' }] },
+        { title: 'площадь прямоугольника', problem: 'Стороны прямоугольника x + 3 и 2x + 1. Найди площадь.', steps: [
+          { think: true, math: 'S = (x + 3) · (2x + 1)', why: 'Площадь — произведение сторон. Каждую сторону берём целиком в скобках.' },
+          { math: 'x · (2x + 1) = 2x² + x<br>3 · (2x + 1) = 6x + 3', why: 'Две строки, четыре произведения.' },
+          { try: { label: 'Запиши площадь в стандартном виде:', parse: parsePoly, answer: '2x^2+7x+3', same: v => v === '2x^2+7x+3', formOk: polyFormOk,
+                   inputHint: 'Например 2x^2+7x+3.', hint: '2x² + x + 6x + 3; приведи подобные.' }, math: '<b>S = 2x² + 7x + 3</b>' },
+          { try: { label: 'Проверка при x = 2: стороны равны 5 и 5. Площадь =', answer: 25, hint: '5 · 5 = 25.' },
+            math: 'Формула при x = 2: 2 · 2² + 7 · 2 + 3 = 8 + 14 + 3 = 25 ✓' }] }],
+      rule: `<ul><li><b>Каждый член первой скобки умножается на каждый член второй.</b> Два двучлена дают 4 произведения, двучлен и трёхчлен — 6.</li>
+        <li>Иди по строкам: первый член × вся вторая скобка, затем следующий член × вся вторая скобка.</li>
+        <li>Коэффициенты перемножай со знаками, показатели одинаковых букв складывай.</li>
+        <li>После всех произведений <b>приведи подобные</b> и запиши многочлен в стандартном виде.</li>
+        <li>Проверка: подставь одно число в исходное произведение и в ответ — значения должны совпасть.</li></ul>` },
+    oops: [['(x + 2) · (x + 3) = x² + 6',
+            'Петя перемножил только первые и последние члены. Ещё нужны x · 3 = 3x и 2 · x = 2x. После приведения: <b>x² + 5x + 6</b>.'],
+           ['(2x − 3) · (x − 4) = 2x² − 11x − 12',
+            'Средние члены найдены верно, но последний знак неверен: (−3) · (−4) = <b>+12</b>. Правильно <b>2x² − 11x + 12</b>.'],
+           ['(x + 2) · (x² − 3x + 1) = x³ − 3x² + x + 2x² − 6x + 2 — это окончательный ответ',
+            'Все шесть произведений записаны, но подобные не приведены: −3x² + 2x² = −x², x − 6x = −5x. Стандартный вид: <b>x³ − x² − 5x + 2</b>.']] },
+  { id: 'grouping', title: 'Разложение на множители способом группировки', short: 'Способ группировки', gen: genGrouping,
+    lesson: {
+      hook: 'Иногда общего множителя нет сразу у всех членов, но он находится у отдельных пар. Вынесем одночлен в каждой паре — и появится <b>одинаковая скобка</b>. Её тоже можно вынести.',
+      examples: [
+        { title: 'две пары — одна общая скобка', problem: '3x + 3y + 2x + 2y', steps: [
+          { think: true, math: '(3x + 3y) + (2x + 2y)', why: 'Сгруппируем первые два и последние два члена. В первой паре общий множитель 3, во второй — 2.' },
+          { try: { label: 'Вынеси 3 из первой пары:', parse: parseFactored, answer: '3*(x+y)', same: v => v === '3*(x+y)',
+                   inputHint: 'Например 3*(x+y).', hint: '3x : 3 = x и 3y : 3 = y.' }, math: '3x + 3y = 3 · (x + y)' },
+          { math: '2x + 2y = 2 · (x + y)', why: 'Теперь в обеих парах получилась одинаковая скобка x + y.' },
+          { math: '3 · (x + y) + 2 · (x + y) = (3 + 2) · (x + y)', why: 'Выносим уже не одночлен, а всю общую скобку. Снаружи остаются 3 и 2.' },
+          { try: { label: 'Запиши окончательное разложение:', parse: parseGrouped, answer: '(5)*(x+y)', same: v => v === '(5)*(x+y)', formOk: groupedFormOk,
+                   inputHint: 'Например (5)*(x+y). Можно без *.', hint: '3 + 2 = 5, вторая скобка x + y.' }, math: '<b>3x + 3y + 2x + 2y = 5 · (x + y)</b>' },
+          { math: 'Проверка: 5 · (x + y) = 5x + 5y = 3x + 3y + 2x + 2y ✓' }] },
+        { title: 'знаки остаются внутри скобки', problem: '5a − 5b − 2a + 2b', steps: [
+          { math: '(5a − 5b) + (−2a + 2b)', why: 'У второй пары общий множитель −2. Выносим его вместе со знаком.' },
+          { math: '5a − 5b = 5 · (a − b)', why: 'После деления на 5 остаются a и −b.' },
+          { try: { label: 'Вынеси −2 из второй пары:', parse: parseFactored, answer: '-2*(a-b)', same: v => v === '-2*(a-b)',
+                   inputHint: 'Например -2*(a-b).', hint: '−2a : (−2) = a, а 2b : (−2) = −b.' }, math: '−2a + 2b = −2 · (a − b)' },
+          { math: '5 · (a − b) − 2 · (a − b) = 3 · (a − b)', why: 'Общая скобка именно a − b. Знак минус перед 2 относится ко второму произведению.' },
+          { try: { label: 'Запиши разложение:', parse: parseGrouped, answer: '(3)*(a-b)', same: v => v === '(3)*(a-b)', formOk: groupedFormOk,
+                   inputHint: 'Например (3)*(a-b).', hint: '5 − 2 = 3, общая скобка a − b.' }, math: '<b>5a − 5b − 2a + 2b = 3 · (a − b)</b>' }] },
+        { title: 'общая скобка с переменной', problem: 'x² + 4x + 3x + 12', steps: [
+          { math: '(x² + 4x) + (3x + 12)', why: 'В первой паре выносим x, во второй — число 3.' },
+          { try: { label: 'Вынеси x из первой пары:', parse: parseFactored, answer: 'x*(x+4)', same: v => v === 'x*(x+4)',
+                   inputHint: 'Например x*(x+4).', hint: 'x² : x = x, 4x : x = 4.' }, math: 'x² + 4x = x · (x + 4)' },
+          { try: { label: 'Вынеси 3 из второй пары:', parse: parseFactored, answer: '3*(x+4)', same: v => v === '3*(x+4)',
+                   inputHint: 'Например 3*(x+4).', hint: '3x : 3 = x, 12 : 3 = 4.' }, math: '3x + 12 = 3 · (x + 4)' },
+          { math: 'x · (x + 4) + 3 · (x + 4) = (x + 3) · (x + 4)', why: 'Выносим общую скобку x + 4. Снаружи остаются x и 3, то есть вторая скобка x + 3.' },
+          { try: { label: 'Запиши ответ:', parse: parseGrouped, answer: '(x+3)*(x+4)', same: v => v === '(x+3)*(x+4)', formOk: groupedFormOk,
+                   inputHint: 'Например (x+3)*(x+4). Порядок скобок не важен.', hint: 'Одна скобка x + 3, другая x + 4.' }, math: '<b>x² + 4x + 3x + 12 = (x + 3) · (x + 4)</b>' },
+          { try: { label: 'Проверка при x = 1: (1 + 3) · (1 + 4) =', answer: 20, hint: '4 · 5 = 20.' },
+            math: 'Исходное при x = 1: 1 + 4 + 3 + 12 = 20 ✓' }] },
+        { title: 'если пары не подошли — переставь члены', problem: '3x + 2y + 2x + 3y', steps: [
+          { math: '(3x + 2y) + (2x + 3y) — одинаковой скобки не получается', why: 'Это не значит, что разложения нет. Попробуем другую группировку: соберём вместе члены с одинаковыми коэффициентами.' },
+          { think: true, math: '(3x + 3y) + (2x + 2y)', why: 'Переставили местами 2y и 2x. От перестановки слагаемых сумма не меняется, знак каждый член сохраняет.' },
+          { math: '3 · (x + y) + 2 · (x + y)', why: 'Теперь видна общая скобка x + y.' },
+          { try: { label: 'Закончи разложение:', parse: parseGrouped, answer: '(5)*(x+y)', same: v => v === '(5)*(x+y)', formOk: groupedFormOk,
+                   inputHint: 'Например (5)*(x+y).', hint: 'Выноси x + y, снаружи остаётся 3 + 2 = 5.' }, math: '<b>3x + 2y + 2x + 3y = 5 · (x + y)</b>' }] }],
+      rule: `<ul><li>Разбей многочлен на пары и <b>вынеси общий одночлен в каждой паре</b>, сохраняя его знак.</li>
+        <li>Цель — получить <b>одинаковую скобку</b> в обоих произведениях.</li>
+        <li>Вынеси эту скобку целиком. Снаружи запиши оставшиеся множители через плюс или минус.</li>
+        <li>Если одинаковой скобки нет, попробуй переставить члены и сгруппировать по-другому.</li>
+        <li>Проверка: раскрой обе скобки — должен получиться исходный многочлен.</li></ul>` },
+    oops: [['3x + 3y + 2x + 2y = (3x + 3y) · (2x + 2y)',
+            'Петя перемножил две пары, хотя в исходном многочлене они складываются. Нужно 3 · (x + y) + 2 · (x + y), а затем вынести общую скобку: <b>5 · (x + y)</b>.'],
+           ['5a − 5b − 2a + 2b = (5 − 2) · (a + b)',
+            'В общей скобке знак второго члена неверен: 5 · (a − b) − 2 · (a − b). Правильно <b>3 · (a − b)</b>.'],
+           ['x² + 4x + 3x + 12 = x · (x + 4) + 3 · (x + 4) — разложение закончено',
+            'Петя сделал только первый шаг. Теперь нужно вынести общую скобку x + 4: <b>(x + 3) · (x + 4)</b>.']] },
+  { id: 'remdiv', title: 'Деление с остатком', short: 'Остаток', gen: genRemainderDivision,
+    lesson: {
+      hook: 'Остаток — это не просто «что осталось» после деления. Он обязан быть неотрицательным и меньше делителя. Это правило работает и для отрицательного делимого.',
+      examples: [
+        { title: 'натуральное делимое', problem: '143 : 7', steps: [
+          { math: '7 · 20 = 140 ≤ 143 < 147 = 7 · 21', why: 'Частное q = 20: выбрали ближайшее кратное 7, которое не больше 143.' },
+          { try: { label: 'Остаток: 143 − 140 =', answer: 3, hint: 'Вычти произведение делителя и частного из делимого.' }, math: '143 : 7 = 20 (остаток 3)' },
+          { try: { label: 'Проверка: 7 · 20 + 3 =', answer: 143, hint: '140 + 3 = 143.' }, math: '143 = 7 · 20 + 3, и 0 ≤ 3 < 7 ✓' },
+          { math: '143 − 3 = 140 делится на 7', why: 'Если вычесть остаток, получится число, кратное делителю. Это ещё один способ проверить остаток.' }] },
+        { title: 'когда делится нацело', problem: '84 : 7', steps: [
+          { math: '84 = 7 · 12 + 0', why: 'Если остатка в обычном смысле нет, записываем остаток 0. Ноль разрешён: 0 ≤ 0 < 7.' },
+          { try: { label: 'Чему равен остаток при делении 84 на 7?', answer: 0, hint: '84 делится на 7 нацело.' }, math: '84 : 7 = 12 (остаток 0)' },
+          { try: { label: 'А сколько разных остатков возможно при делении на 7?', answer: 7, hint: 'Это 0, 1, 2, 3, 4, 5, 6.' }, math: 'Возможны семь остатков: от 0 до 6.' }] },
+        { title: 'отрицательное делимое', problem: '−13 : 5', steps: [
+          { think: true, math: '5 · (−3) = −15 ≤ −13 < −10 = 5 · (−2)', why: 'На числовой прямой берём ближайшее кратное 5 <b>слева</b> от −13. Поэтому q = −3, а не −2.' },
+          { try: { label: 'Остаток: −13 − (−15) =', answer: 2, hint: '−13 + 15 = 2.' }, math: '−13 : 5 = −3 (остаток 2)' },
+          { try: { label: 'Проверка: 5 · (−3) + 2 =', answer: -13, hint: '−15 + 2 = −13.' }, math: '−13 = 5 · (−3) + 2, и 0 ≤ 2 < 5 ✓' },
+          { math: 'Запись −13 = 5 · (−2) + (−3) не подходит', why: 'Равенство верное, но −3 не может быть остатком: он отрицательный. Уменьшаем q на 1, остаток увеличивается на 5 и становится 2.' }] },
+        { title: 'остаток произведения', problem: 'a и c дают остаток 2 при делении на 3. Какой остаток у ac?', steps: [
+          { math: 'a = 3k + 2, c = 3p + 2', why: 'Записали числа по их остаткам. k и p — целые.' },
+          { math: 'ac = 9kp + 6k + 6p + 4 = 3 · (3kp + 2k + 2p + 1) + 1', why: 'Все члены, кроме последнего 1, делятся на 3. Поэтому остаток 1.' },
+          { try: { label: 'Короткий путь: 2 · 2 = 4. Остаток от деления 4 на 3 =', answer: 1, hint: '4 = 3 · 1 + 1.' }, math: 'Остаток произведения — <b>1</b>.' },
+          { math: 'Важно: если произведение остатков снова не меньше делителя, делим его ещё раз.', why: 'Например, остаток 4 при делении на 3 записывать нельзя: 4 ≥ 3.' }] },
+        { title: 'наибольшее отрицательное число класса', problem: 'Остаток при делении на 11 равен 1. Найди наибольшее отрицательное число.', steps: [
+          { math: 'Все такие числа: 11k + 1, где k — целое.', why: 'Например: …, −21, −10, 1, 12, … Соседние числа отличаются на 11.' },
+          { try: { label: 'Подставь k = −1: 11 · (−1) + 1 =', answer: -10, hint: '−11 + 1 = −10.' }, math: 'При k = −1 получаем −10.' },
+          { try: { label: 'Следующее число: −10 + 11 =', answer: 1, hint: 'Оно уже положительное.' }, math: '−10 отрицательно, а следующее 1 — нет. Значит, наибольшее отрицательное: <b>−10</b> ✓' }] }],
+      rule: `<ul><li>Для целого a и натурального b есть единственные целые q и r: <b>a = bq + r</b>, где <b>0 ≤ r &lt; b</b>.</li>
+        <li>q — неполное частное, r — остаток. Если делится нацело, остаток равен 0.</li>
+        <li>Выбирай q так, чтобы <b>bq ≤ a &lt; b(q + 1)</b>. Для отрицательного a это тоже работает: −13 = 5 · (−3) + 2.</li>
+        <li>При делении на b возможны ровно b остатков: 0, 1, …, b − 1.</li>
+        <li>Остаток суммы или произведения находи по остаткам чисел, затем при необходимости снова раздели на b.</li>
+        <li>Проверка: подставь q и r в a = bq + r и сверь границы остатка.</li></ul>` },
+    oops: [['−13 : 5 = −2 (остаток −3)',
+            'Остаток не может быть отрицательным. Нужно взять q на 1 меньше: <b>−13 = 5 · (−3) + 2</b>, поэтому q = −3, r = 2.'],
+           ['−16 : 3 = −5 (остаток −1)',
+            'Снова остаток отрицательный. Ближайшее кратное 3 слева от −16 — это −18. Правильно <b>−16 = 3 · (−6) + 2</b>.'],
+           ['При делении на 5 возможны остатки 1, 2, 3, 4, 5',
+            'Остаток 5 равен делителю и не подходит, а остаток 0 забыт. Возможны <b>0, 1, 2, 3, 4</b> — всего пять.']] },
   { id: 'gsss', subj: 'geo', title: 'Третий признак равенства треугольников', short: 'Геометрия: 3-й признак', gen: genGeoSSS,
     lesson: {
       hook: 'Треугольник — единственная фигура, которую нельзя скривить: задал три стороны — и чертёж получится только один. Поэтому трёх равных пар сторон хватает, чтобы утверждать равенство. Это <b>§ 20</b>.',
@@ -3151,10 +4398,19 @@ const MIX = { id: 'mix-all', title: 'Перемешка', short: 'Перемеш
 const JOURNAL = { id: 'journal', title: 'Ошибник', short: 'Ошибник' };
 const OOPS = { id: 'oops-all', title: 'Ошибки Пети', short: 'Ошибки Пети', size: 5 };
 // Мета параллельна массивам oops каждого модуля (индексы сверяет секция E проверок).
-// kind: 'num' | 'lin' | 'mono' | 'eq' | 'roots' | 'interval' — поле ответа через существующие
+// kind: 'num' | 'lin' | 'mono' | 'poly' | 'factored' | 'grouped' | 'eq' | 'roots' | 'interval' | 'factors' | 'tri' — поле ответа через существующие
 // парсеры; 'verdict' — только выбор «прав/ошибся». OOPS_TRAPS — что Петя пишет ВЕРНО:
 // без них сеанс вырождается в «всегда ищи ошибку».
 const OOPS_META = {
+  remdiv: [{ kind: 'verdict', diag: 'Проверь границы остатка: он должен быть неотрицательным и меньше делителя.' },
+    { kind: 'num', fix: '2', ask: 'Чему равен остаток от деления −16 на 3 на самом деле?' },
+    { kind: 'verdict', diag: 'Остаток меньше 5, но может быть равен 0.' }],
+  grouping: [{ kind: 'verdict', diag: 'Между парами в исходном многочлене стоит сложение, а не умножение.' },
+    { kind: 'grouped', fix: '(3)*(a-b)', ask: 'Запиши верное разложение:' },
+    { kind: 'verdict', diag: 'В ответе ещё осталось сложение. Вынеси общую скобку x + 4.' }],
+  polymul: [{ kind: 'poly', fix: 'x^2+5x+6', ask: 'Запиши верное произведение:' },
+    { kind: 'verdict', diag: 'Проверь последнее произведение: (−3) · (−4).' },
+    { kind: 'verdict', diag: 'Сравни буквенные части: −3x² и 2x² подобные, x и −6x тоже.' }],
   neg: [{ kind: 'num', fix: '−13' }, { kind: 'num', fix: '4' }],
   brk: [{ kind: 'lin', fix: '−a − 4b + 4' }, { kind: 'lin', fix: '10 − x' }],
   frac: [{ kind: 'num', fix: '5/6' }, { kind: 'num', fix: '12' }],
@@ -3186,11 +4442,35 @@ const OOPS_META = {
   pct: [{ kind: 'num', fix: '9' }],
   unk: [{ kind: 'num', fix: '5' }],
   mix: [{ kind: 'num', fix: '5/2' }],
+  factorout: [{ kind: 'verdict', diag: 'Сравни показатели x в обоих членах: общая буквенная часть берётся с наименьшим показателем.' },
+    { kind: 'factored', fix: '4x*(x^2-2x+3)', ask: 'Запиши верное разложение:' },
+    { kind: 'verdict', diag: 'Проверь второй член в скобках: его тоже нужно разделить на 6.' }],
+  monopoly: [{ kind: 'poly', fix: '6x^3-8x^2+10x', ask: 'Запиши верное произведение:' },
+    { kind: 'verdict', diag: 'Найди знак каждого из трёх произведений отдельно: минус на минус даёт плюс.' },
+    { kind: 'mono', fix: '8x^5', ask: 'Чему равно 4x² · 2x³?' }],
+  polysum: [{ kind: 'poly', fix: '2x+8', ask: 'Запиши верную разность многочленов:' },
+    { kind: 'verdict', diag: 'Раскрой скобку: минус должен изменить знак у x² и у −5x.' },
+    { kind: 'poly', fix: '3x-4', ask: 'Какой многочлен нужно прибавить на самом деле?' }],
+  poly: [{ kind: 'verdict', diag: 'Сравни буквенные части всех членов: если они совпадают, подобные нужно привести.' },
+    { kind: 'poly', fix: '3x^2+3x+4', ask: 'Запиши многочлен в стандартном виде:' },
+    { kind: 'verdict', diag: 'У одночлена складывают показатели всех букв, затем выбирают наибольшую степень.' }],
+  prime: [{ kind: 'verdict', diag: 'Посчитай разные натуральные делители: для простого числа их должно быть ровно два.' },
+    { kind: 'factors', fix: '2·2·3·7', ask: 'Запиши верное разложение 84 на простые множители:' },
+    { kind: 'verdict', diag: 'После 5 проверь 7: √(91) меньше 10, поэтому 2, 3, 5 и 7 — все необходимые простые кандидаты.' }],
   gsss: [{ kind: 'verdict', diag: 'Посчитай, сколько пар равных сторон Петя использовал: по третьему признаку их должно быть три.' },
     { kind: 'tri', fix: 'B₁C₁A₁', ask: 'В Петиной записи перепутано соответствие вершин. Допиши равенство: △ABC = △…' },
     { kind: 'verdict', diag: 'Сначала проверь, существует ли такой треугольник: сравни самую длинную сторону с суммой двух других.' }],
 };
 const OOPS_TRAPS = {
+  remdiv: [['143 : 7 = 20 (остаток 3)', '143 = 7 · 20 + 3, и 0 ≤ 3 < 7 ✓'],
+    ['−13 : 5 = −3 (остаток 2)', '−13 = 5 · (−3) + 2, остаток неотрицательный и меньше 5 ✓'],
+    ['84 : 7 = 12 (остаток 0)', '84 делится на 7 нацело; остаток 0 разрешён ✓']],
+  grouping: [['3x + 3y + 2x + 2y = 5 · (x + y)', '3 · (x + y) + 2 · (x + y) = 5 · (x + y); раскрытие возвращает исходный многочлен ✓'],
+    ['5a − 5b − 2a + 2b = 3 · (a − b)', 'В обеих парах получилась скобка a − b, а 5 − 2 = 3 ✓'],
+    ['x² + 4x + 3x + 12 = (x + 3) · (x + 4)', 'x · (x + 4) + 3 · (x + 4) = (x + 3) · (x + 4) ✓']],
+  polymul: [['(x + 2) · (x + 3) = x² + 5x + 6', 'Все четыре произведения учтены: x² + 3x + 2x + 6 = x² + 5x + 6 ✓'],
+    ['(2x − 3) · (x − 4) = 2x² − 11x + 12', 'Средние члены −8x − 3x = −11x, а последнее произведение (−3) · (−4) = +12 ✓'],
+    ['(x + 1) · (x² − x + 1) = x³ + 1', 'После шести произведений −x² + x² = 0 и x − x = 0; остаются x³ и 1 ✓']],
   neg: [['−3 + (−7) = −10', 'Долг плюс долг: модули складываем, знак остаётся минусом ✓'],
     ['8 − (−2) = 10', 'Вычесть −2 — это прибавить 2: 8 + 2 = 10 ✓']],
   brk: [['−(x + 3) = −x − 3', 'Минус раздался обоим слагаемым: и x, и 3 поменяли знак ✓']],
@@ -3216,6 +4496,21 @@ const OOPS_TRAPS = {
   pct: [['10% от 45 = 4,5', '45 : 100 · 10 = 4,5 ✓']],
   unk: [['45 : x = 9, x = 5', 'Проверка: 45 : 5 = 9 ✓']],
   mix: [['1½ = 3/2', '1 целая — это 2 половинки, ещё одна → 3/2 ✓']],
+  factorout: [['6x³ + 9x² = 3x² · (2x + 3)', 'Вынесены НОД 3 и наименьший показатель x²; оба члена разделены верно ✓'],
+    ['4x² − 8x = 4x · (x − 2)', '4x² : 4x = x, −8x : 4x = −2 ✓'],
+    ['3x + 3 = 3 · (x + 1)', 'Общий множитель 3 вынесен, оба члена разделены на 3 ✓']],
+  monopoly: [['2x · (3x − 4) = 6x² − 8x', '2x умножен на оба члена: 6x² и −8x ✓'],
+    ['−2x · (−3x) = 6x²', 'Коэффициенты −2 · (−3) = 6, а x · x = x² ✓'],
+    ['a · (a + 2) = a² + 2a', 'Одночлен a умножен на каждый член: a² и 2a ✓']],
+  polysum: [['(3x + 2) + (2x − 5) = 5x − 3', 'Плюс перед скобкой сохраняет знаки: 3x + 2x = 5x, 2 − 5 = −3 ✓'],
+    ['(4x + 5) − (2x − 3) = 2x + 8', 'Оба знака во второй скобке изменились: −2x и +3 ✓'],
+    ['a − (b − c) = a − b + c', 'Минус перед скобкой меняет знак у b и у −c ✓']],
+  poly: [['3x² − 2x + 7 — многочлен стандартного вида', 'Каждый член — одночлен стандартного вида, буквенные части разные, подобных нет ✓'],
+    ['Степень многочлена x³ + 2x² − x равна 3', 'Степени членов 3, 2 и 1; наибольшая — 3 ✓'],
+    ['4a²b и −2a²b — подобные слагаемые', 'Буквенные части a²b совпадают, а коэффициенты и знаки могут различаться ✓']],
+  prime: [['2 — простое число', 'У 2 ровно два натуральных делителя: 1 и 2. Это единственное чётное простое ✓'],
+    ['1 не относится ни к простым, ни к составным', 'У 1 только один натуральный делитель, поэтому оно вне обеих групп ✓'],
+    ['97 — простое число', '97 не делится на 2, 3, 5 и 7, а следующее простое 11 уже больше √97. Других делителей нет ✓']],
   gsss: [['Если три стороны одного треугольника равны трём сторонам другого, треугольники равны',
       'Это и есть третий признак ✓'],
     ['Треугольника со сторонами 2 см, 3 см и 6 см не существует',
@@ -3246,6 +4541,10 @@ const SECTIONS = [
   { grade: 7, title: 'По программе 7 класса: числовые промежутки', ids: ['int'] },
   { grade: 8, title: 'Из учебника 8 класса', ids: ['sqcomp'] },
   { grade: 7, title: 'По контрольной: степени и одночлены', ids: ['powprod', 'monoeval', 'powexpr', 'powbase'] },
+  { grade: 7, title: 'Учебник, глава 7. Одночлены: пункт 24', ids: ['prime'] },
+  { grade: 7, title: 'Учебник, глава 8. Сумма и разность многочленов', ids: ['poly', 'polysum'] },
+  { grade: 7, title: 'Учебник, глава 9. Произведение одночлена и многочлена', ids: ['monopoly', 'factorout'] },
+  { grade: 7, title: 'Учебник, глава 10. Произведение многочленов', ids: ['polymul', 'grouping', 'remdiv'] },
   { subj: 'geo', grade: 7, title: 'Учебник геометрии, § 20. Равенство треугольников', ids: ['gsss'] },
 ];
 const secSubj = s => s.subj || 'alg';
@@ -3650,6 +4949,21 @@ function oopsAnswerTask(mod, wrong, why, meta) {
     const T = parseMono(meta.fix).value;
     Object.assign(base, { parseAns: parseMono, same: v => sameMono(v, T),
       diagnose: () => 'Числа перемножь отдельно, буквы собери в степень — и сверь знак.' });
+  } else if (meta.kind === 'poly') {
+    const T = parsePoly(meta.fix).value;
+    Object.assign(base, { parseAns: parsePoly, same: v => v === T, wide: true, formOk: polyFormOk,
+      inputHint: 'Запиши без подобных слагаемых, например 3x^2+3x+4.',
+      diagnose: () => 'Сгруппируй члены с одинаковой буквенной частью и сложи их коэффициенты со знаками.' });
+  } else if (meta.kind === 'factored') {
+    const T = parseFactored(meta.fix).value;
+    Object.assign(base, { parseAns: parseFactored, same: v => v === T, wide: true,
+      inputHint: 'Например 4x*(x^2-2x+3). Скобки обязательны.',
+      diagnose: () => 'Проверь, что каждый член разделён на вынесенный одночлен, и раскрой скобки для проверки.' });
+  } else if (meta.kind === 'grouped') {
+    const T = parseGrouped(meta.fix).value;
+    Object.assign(base, { parseAns: parseGrouped, same: v => v === T, wide: true, formOk: groupedFormOk,
+      inputHint: 'Например (a+b)*(x+y). Порядок скобок не важен.',
+      diagnose: () => 'Сначала получи одинаковую скобку в каждой паре, затем вынеси её. Проверь ответ раскрытием скобок.' });
   } else if (meta.kind === 'eq') {
     const T = parseEq(meta.fix).value;
     Object.assign(base, { parseAns: parseEq, wide: true, same: v => sameEquation(v, T),
@@ -3662,6 +4976,11 @@ function oopsAnswerTask(mod, wrong, why, meta) {
     const T = parseInterval(meta.fix).value;
     Object.assign(base, { parseAns: parseInterval, same: v => v === T,
       diagnose: () => 'Числа остаются те же — меняются только скобки: ≤ и <.' });
+  } else if (meta.kind === 'factors') {
+    const T = parseFactors(meta.fix).value;
+    Object.assign(base, { parseAns: parseFactors, same: v => v === T, wide: true,
+      inputHint: 'Простые множители через · или *, например 2·2·3·7. Можно использовать степени.',
+      diagnose: () => 'Продолжай делить, пока каждый множитель не станет простым. Затем проверь их произведение.' });
   } else if (meta.kind === 'tri') {
     const T = parseTri(meta.fix).value;
     Object.assign(base, { parseAns: parseTri, same: v => v === T, wide: true,
