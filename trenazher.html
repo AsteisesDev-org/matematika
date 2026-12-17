@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Алгебра и геометрия 7–8: тренажёр</title>
+<title>Математика и физика 7–11: тренажёр</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233f6ad8'/%3E%3Ctext x='29' y='46' font-family='Georgia,serif' font-size='40' font-style='italic' fill='white' text-anchor='middle'%3Ex%3C/text%3E%3Ctext x='49' y='28' font-family='Arial,sans-serif' font-size='20' font-weight='700' fill='white' text-anchor='middle'%3E2%3C/text%3E%3C/svg%3E">
 <style>
   :root {
@@ -34,8 +34,8 @@
   .stages { display: flex; align-items: center; gap: 8px; margin: 4px 0 12px; }
   .stage { font: inherit; font-size: 15px; padding: 5px 12px; border-radius: 99px; border: 2px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; }
   .stage.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; cursor: default; }
-  .tabs { display: flex; gap: 8px; margin: 14px 0 2px; }
-  .grade-tab { font: inherit; font-size: 16px; font-weight: 600; padding: 8px 20px; border-radius: 99px;
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 2px; }
+  .grade-tab { font: inherit; font-size: 16px; font-weight: 600; padding: 8px 20px; border-radius: 99px; white-space: nowrap;
                border: 2px solid var(--line); background: #fff; color: var(--muted); cursor: pointer; }
   .grade-tab.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
   .help { border-color: var(--warn); color: var(--warn); }
@@ -398,7 +398,7 @@
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#/map" aria-label="Математика — на карту">
+  <a class="brand" href="#/map" aria-label="Тренажёр — на карту">
     <span class="brand-mark">x²</span>
     <span class="brand-text"><b>Математика</b><small>карта знаний · 7–8 класс</small></span>
   </a>
@@ -421,13 +421,14 @@
 <main id="app"></main>
 <aside class="topic-panel" id="topicPanel" aria-label="Карточка темы" hidden></aside>
 
+<script src="physics.js"></script>
 <script>
 "use strict";
 
 // ---------- numbers ----------
 const ri = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
 const pick = a => a[Math.floor(Math.random() * a.length)];
-// Every generator draws randomness only from Math.random (verified for all 21), so swapping
+// Every generator draws randomness only from Math.random (checked for all 133 topics), so swapping
 // it for a seeded PRNG replays exactly the same task from its seed — the journal relies on this.
 const mulberry32 = a => () => {
   a = (a + 0x6D2B79F5) | 0;
@@ -4692,6 +4693,28 @@ const MODULES = [
            ['Треугольники со сторонами 3 см, 4 см, 8 см и 3 см, 4 см, 8 см равны по третьему признаку',
             'Треугольника со сторонами 3, 4 и 8 не существует: 3 + 4 = 7, а 7 &lt; 8. Сравнивать нечего — сначала проверяют, соберётся ли фигура.']] },
 ];
+
+// Physics uses the same lesson, practice, review and progress machinery as maths.
+// The separate data file keeps the 103-topic course readable and has no external dependencies.
+function physicsLesson(d) {
+  const core = d.method.map((text, i) => ({ math: `${i + 1}. ${text}`, why: i === 0 ? 'Это порядок действий для задач темы.' : '' }));
+  const worked = typeof d.demo.answer === 'number'
+    ? [{ try: { label: `Сначала реши сам. ${d.demo.formHint}.`, answer: d.demo.answer, hint: d.formula }, math: d.demo.solution }]
+    : [{ think: true, math: d.demo.solution, why: 'Сверь свой ответ и объясни, почему остальные варианты не подходят.' }];
+  return {
+    hook: d.hook,
+    examples: [
+      { title: 'суть и порядок действий', problem: d.hook, steps: [{ math: d.formula, why: 'Главная запись темы. Обозначения и единицы нужно понимать до подстановки чисел.' }, ...core] },
+      { title: 'разбираем вместе', problem: d.demo.q, steps: worked },
+      { title: 'не попади в ловушку', problem: `Петя утверждает: ${d.wrong[0]}`, steps: [{ math: d.wrong[1], why: 'Исправь ошибку в словах, а затем используй это правило в практике.' }] },
+    ],
+    rule: `<p><b>${d.formula}</b></p><ul>${d.method.map(x => `<li>${x}</li>`).join('')}<li><b>Частая ошибка:</b> ${d.wrong[1]}</li></ul>`,
+  };
+}
+for (const d of window.PHYSICS_COURSE.topics) {
+  MODULES.push({ id: d.id, subj: 'phys', title: d.title, short: d.short, gen: d.gen, gv: 2,
+    lesson: physicsLesson(d), oops: [d.wrong], physics: d });
+}
 const MIX = { id: 'mix-all', title: 'Перемешка', short: 'Перемешка', size: 10 };
 const JOURNAL = { id: 'journal', title: 'Ошибник', short: 'Ошибник' };
 const OOPS = { id: 'oops-all', title: 'Ошибки Пети', short: 'Ошибки Пети', size: 5 };
@@ -4816,6 +4839,10 @@ const OOPS_TRAPS = {
     ['Из палочек 5 см, 6 см и 7 см сложится треугольник',
       '5 + 6 = 11 &gt; 7 — каждая сторона меньше суммы двух других ✓']],
 };
+for (const d of window.PHYSICS_COURSE.topics) {
+  OOPS_META[d.id] = [{ kind: 'verdict', diag: d.wrong[1] }];
+  OOPS_TRAPS[d.id] = [[d.formula, d.hook]];
+}
 
 // Topic numbers follow the course: the 5–6 grade base first, then the textbook, then
 // what it leaves for grade 8. Group titles use the child's own book, which numbers
@@ -4824,11 +4851,12 @@ const OOPS_TRAPS = {
 // The order below is what numbers the topics — changing it renumbers them for the child.
 // `grade` drives the tab in home(): 7 and 8 are shown on separate tabs but keep one
 // running topic number, so a topic never renumbers when the child switches tabs.
-// `subj` is the level above it: Алгебра and Геометрия are separate tabs, and numbers are
-// counted inside a subject — algebra keeps its old 1–17 and continues at 18, geometry starts at its own 1.
+// `subj` is the level above it: subjects have separate tabs and independent numbering —
+// algebra keeps its old 1–17 and continues at 18, geometry starts at 1, physics runs 1–103.
 const SUBJECTS = [
   { id: 'alg', title: 'Алгебра' },
   { id: 'geo', title: 'Геометрия' },
+  { id: 'phys', title: 'Физика' },
 ];
 const SECTIONS = [
   { grade: 7, title: 'Повторение 5–6 класса', ids: ['dmul', 'ddiv', 'pct', 'frac', 'mix', 'neg', 'unk'] },
@@ -4845,6 +4873,13 @@ const SECTIONS = [
   { grade: 7, title: 'Учебник, глава 10. Произведение многочленов', ids: ['polymul', 'grouping', 'remdiv'] },
   { subj: 'geo', grade: 7, title: 'Учебник геометрии, § 20. Равенство треугольников', ids: ['gsss'] },
 ];
+const physicsGrade = d => Math.min(...d.grades);
+for (const grade of [7, 8, 9, 10, 11]) {
+  for (const sec of window.PHYSICS_COURSE.sections) {
+    const ids = window.PHYSICS_COURSE.topics.filter(d => d.section === sec.id && physicsGrade(d) === grade).map(d => d.id);
+    if (ids.length) SECTIONS.push({ subj: 'phys', grade, title: sec.title, ids });
+  }
+}
 const secSubj = s => s.subj || 'alg';
 for (const sb of SUBJECTS) {
   SECTIONS.filter(s => secSubj(s) === sb.id).flatMap(s => s.ids).forEach((id, i) => {
@@ -4853,9 +4888,11 @@ for (const sb of SUBJECTS) {
 }
 // Вкладки класса строятся из секций: у предмета только те классы, где есть темы.
 const gradesOf = sb => [...new Set(SECTIONS.filter(s => secSubj(s) === sb).map(s => s.grade))].sort((a, b) => a - b);
-// Класс ребёнка не перезаписывается ради чужого предмета: 8-й класс алгебры останется 8-м,
-// когда в геометрии появятся свои темы.
+// Математический класс не перезаписывается ради другого предмета; у физики 7–11
+// есть отдельный physicsGrade, который выбирается через selectedGrade/setViewGrade.
 const viewGrade = (sb, g) => { const gs = gradesOf(sb); return gs.includes(g) ? g : gs[0]; };
+const selectedGrade = sb => sb === 'phys' ? store.physicsGrade : store.grade;
+function setViewGrade(sb, g) { if (sb === 'phys') store.physicsGrade = g; else store.grade = g; }
 
 // ---------- storage ----------
 const KEY = 'algebra7-trainer-v1';
@@ -4880,8 +4917,9 @@ function normalizeStore(s = store) {
   for (const id of Object.keys(s.quizBest)) s.quizBest[id] = Math.max(0, Math.min(1, Number(s.quizBest[id]) || 0));
   s.quizWrong = Array.isArray(s.quizWrong) ? [...new Set(s.quizWrong.filter(x => typeof x === 'string'))].slice(0, 200) : [];
   s.queue = Array.isArray(s.queue) ? s.queue : [];
-  s.grade = s.grade === 8 ? 8 : 7; // anything else hides every topic card
-  s.subject = s.subject === 'geo' ? 'geo' : 'alg'; // верхний уровень над классом; без него — алгебра
+  s.grade = s.grade === 8 ? 8 : 7; // класс ребёнка в математике; физика имеет отдельный фильтр 7–11
+  s.physicsGrade = [7, 8, 9, 10, 11].includes(s.physicsGrade) ? s.physicsGrade : 7;
+  s.subject = SUBJECTS.some(sb => sb.id === s.subject) ? s.subject : 'alg';
   for (const id of Object.keys(s.stats)) {
     const t = s.stats[id];
     if (!t || typeof t !== 'object') { delete s.stats[id]; continue; }
@@ -4994,6 +5032,10 @@ let session = null; // { mod, task, tries, conf, caught, mixLeft, mixDone, mixRi
 const hud = document.getElementById('hud');
 function renderHud() {
   hud.innerHTML = `★ <b>${points()}</b> · сегодня решено <b>${dayN()}</b> · дней подряд <b>${dayStreak()}</b>`;
+  const phys = store.subject === 'phys';
+  document.querySelector('.brand-text b').textContent = phys ? 'Физика' : 'Математика';
+  document.querySelector('.brand-text small').textContent = phys ? `карта знаний · ${currentGrade()} класс` : 'карта знаний · 7–8 класс';
+  document.querySelector('.brand-mark').textContent = phys ? 'F' : 'x²';
   updateShellBadge();
 }
 new MutationObserver(renderHud).observe(app, { childList: true });
@@ -5012,8 +5054,9 @@ function legacyHome() {
   const sure = all.reduce((s, x) => s + x.sure, 0), sureWrong = all.reduce((s, x) => s + x.sureWrong, 0);
   const caught = all.reduce((s, x) => s + x.selfCaught, 0);
   const subj = SUBJECTS.find(x => x.id === store.subject) || SUBJECTS[0];
-  const vg = viewGrade(store.subject, store.grade);
-  const note = store.subject === 'geo' ? 'признаки равенства, разбор по шагам'
+  const vg = currentGrade();
+  const note = store.subject === 'phys' ? 'полный школьный курс · 103 темы'
+    : store.subject === 'geo' ? 'признаки равенства, разбор по шагам'
     : vg === 7 ? 'по итогам диагностики' : 'новые темы, разбор по шагам';
   app.innerHTML = `
     <h1>Тренажёр</h1>
@@ -5023,7 +5066,9 @@ function legacyHome() {
       <ul>
         <li><b>В каждой теме две части:</b> 📖 <b>теория</b> — разбор на примерах, и ✏️ <b>практика</b> — задачи. Практика открывается 🔒, когда пройдёшь теорию до конца.</li>
         <li><b>15–20 минут в день.</b> Одна тема — пока не будет <b>5 верных подряд</b>, потом «Перемешка».</li>
-        <li><b>Прикидывай до того, как считать.</b> Тренажёр спросит: какой будет знак, больше или меньше — а в геометрии какая вершина соответствует. Это главный навык — так ловят свои ошибки.</li>
+        ${store.subject === 'phys'
+          ? '<li><b>Сначала выбери модель и единицы.</b> Запиши формулу, проверь направление изменения величины и только потом подставляй числа. После расчёта оцени ответ по здравому смыслу.</li>'
+          : '<li><b>Прикидывай до того, как считать.</b> Тренажёр спросит: какой будет знак, больше или меньше — а в геометрии какая вершина соответствует. Это главный навык — так ловят свои ошибки.</li>'}
         <li><b>Проверяй.</b> Где просят проверку — сделай её честно. Если не сошлось, ты <b>сам поймал ошибку</b> — это засчитывается как победа.</li>
         <li>Перед отправкой отметь, уверен ли ты. Цель — чтобы «уверен» почти всегда значило «верно».</li>
       </ul>
@@ -5102,7 +5147,7 @@ function legacyHome() {
   app.querySelectorAll('[data-gtab]').forEach(b => b.onclick = () => {
     // Кликают по показанному классу, а в памяти мог лежать другой (алгебра 8, геометрия 7).
     if (+b.dataset.gtab === vg) return;
-    store.grade = +b.dataset.gtab; save(); home();
+    setViewGrade(store.subject, +b.dataset.gtab); save(); home();
   });
   app.querySelectorAll('[data-stab]').forEach(b => b.onclick = () => {
     if (b.dataset.stab === store.subject) return;
@@ -5668,7 +5713,7 @@ const copyResults = btn => copyText(btn, resultsText(), 'Скопировано 
 const BACKUP_V = 1;
 const cksum = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
 const backupText = () => {
-  const j = JSON.stringify({ b: BACKUP_V, grade: store.grade, subject: store.subject, stats: store.stats, lessons: store.lessons,
+  const j = JSON.stringify({ b: BACKUP_V, grade: store.grade, physicsGrade: store.physicsGrade, subject: store.subject, stats: store.stats, lessons: store.lessons,
     days: store.days, mixesDone: store.mixesDone, queue: store.queue, journalOut: store.journalOut, oopsDone: store.oopsDone,
     review: store.review, quizBest: store.quizBest, quizWrong: store.quizWrong });
   return `algebra7-backup ${cksum(j)} ${j}`;
@@ -5716,6 +5761,12 @@ const MAP_GROUPS = [
   { id: 'alg8', subj: 'alg', grade: 8, title: 'Алгебра 8 класса', color: 'var(--map-pow)', ids: ['sqcomp'] },
   { id: 'triangles', subj: 'geo', grade: 7, title: 'Треугольники', color: 'var(--map-geo)', ids: ['gsss'] },
 ];
+for (const grade of [7, 8, 9, 10, 11]) {
+  for (const sec of window.PHYSICS_COURSE.sections) {
+    const ids = window.PHYSICS_COURSE.topics.filter(d => d.section === sec.id && physicsGrade(d) === grade).map(d => d.id);
+    if (ids.length) MAP_GROUPS.push({ id: `phys-${sec.id}-${grade}`, subj: 'phys', grade, title: sec.title, color: sec.color, ids });
+  }
+}
 const TOPIC_PREREQS = {
   dmul: [], ddiv: ['dmul'], pct: ['ddiv'], frac: ['ddiv'], mix: ['frac'], neg: [], unk: ['neg'],
   brk: ['neg'], eq: ['unk', 'brk', 'ddiv'], eqw: ['eq'], fn: ['neg'], int: ['neg'], pow: ['neg'],
@@ -5725,10 +5776,14 @@ const TOPIC_PREREQS = {
   polymul: ['monopoly'], grouping: ['polymul', 'factorout'], remdiv: ['ddiv'], sqcomp: ['eq', 'sqcube'], gsss: [],
 };
 const MAP_GLYPHS = { dmul: '0,·', ddiv: ':', pct: '%', frac: '½', mix: '1½', neg: '−', unk: 'x', brk: '−( )', eq: '=', eqw: 'x→', fn: 'ƒ', int: '[ )', pow: 'x²', mono: 'ab', monomul: 'a·b', sqcube: 'x³', sqcomp: 'x²+', powprod: 'aⁿ', monoeval: 'a→', powexpr: '(a)ⁿ', powbase: '2ⁿ', prime: 'ℙ', poly: '∑', polysum: '±', monopoly: 'a(x)', factorout: 'a·( )', polymul: '(x)(y)', grouping: '{ }', remdiv: 'mod', gsss: '△' };
+for (const d of window.PHYSICS_COURSE.topics) {
+  TOPIC_PREREQS[d.id] = d.prereqs;
+  MAP_GLYPHS[d.id] = d.glyph;
+}
 const topicGroup = id => MAP_GROUPS.find(g => g.ids.includes(id));
 const topicGrade = id => SECTIONS.find(s => s.ids.includes(id))?.grade || 7;
 const topicSection = id => SECTIONS.find(s => s.ids.includes(id));
-const currentGrade = () => viewGrade(store.subject, store.grade);
+const currentGrade = () => viewGrade(store.subject, selectedGrade(store.subject));
 const visibleGroups = () => MAP_GROUPS.filter(g => g.subj === store.subject && g.grade === currentGrade());
 const visibleModules = () => visibleGroups().flatMap(g => g.ids).map(id => MODULES.find(m => m.id === id)).filter(Boolean);
 const mapWrapTitle = (title, max = 16) => {
@@ -5788,7 +5843,7 @@ function knowledgeMapHtml() {
   }
   const subject = SUBJECTS.find(s => s.id === store.subject)?.title || 'Математика';
   html += `<g class="map-root" transform="translate(${root.x},${root.y})"><polygon class="root-frame" points="${hex(39)}"/>
-    <text class="root-glyph" y="8">${store.subject === 'geo' ? '△' : 'x²'}</text><text class="root-title" y="65">${subject}</text>
+    <text class="root-glyph" y="8">${store.subject === 'phys' ? 'F' : store.subject === 'geo' ? '△' : 'x²'}</text><text class="root-title" y="65">${subject}</text>
     <text class="root-sub" y="83">начало пути</text></g>`;
   for (const m of mods) {
     const p = pos[m.id], g = topicGroup(m.id), open = theoryDone(m), s = st(m.id), mastered = s.mastered.includes(today());
@@ -5915,7 +5970,10 @@ function openTopic(id, tab = 'core') {
   const m = MODULES.find(x => x.id === id);
   if (!m) return;
   if (currentView !== 'map') { location.hash = '#/map'; setTimeout(() => openTopic(id, tab), 0); return; }
-  if (store.subject !== m.subj) { store.subject = m.subj; save(); mapScreen(); }
+  let redraw = false;
+  if (store.subject !== m.subj) { store.subject = m.subj; redraw = true; }
+  if (m.subj === 'phys' && currentGrade() !== topicGrade(id)) { setViewGrade('phys', topicGrade(id)); redraw = true; }
+  if (redraw) { save(); mapScreen(); }
   panelMod = m; panelTab = tab;
   selectMapTopic(m.id); renderTopicPanel();
   document.querySelector('#topicPanel .panel-close')?.focus({ preventScroll: true });
@@ -5970,7 +6028,7 @@ function groupFiltersHtml(pref) {
 }
 function wirePageControls(pref, rerender) {
   app.querySelectorAll('[data-page-subject]').forEach(b => b.onclick = () => { store.subject = b.dataset.pageSubject; save(); pref.group = 'all'; rerender(); });
-  app.querySelectorAll('[data-page-grade]').forEach(b => b.onclick = () => { if (+b.dataset.pageGrade !== currentGrade()) { store.grade = +b.dataset.pageGrade; save(); } pref.group = 'all'; rerender(); });
+  app.querySelectorAll('[data-page-grade]').forEach(b => b.onclick = () => { if (+b.dataset.pageGrade !== currentGrade()) { setViewGrade(store.subject, +b.dataset.pageGrade); save(); } pref.group = 'all'; rerender(); });
   app.querySelectorAll('[data-group]').forEach(b => b.onclick = () => { pref.group = b.dataset.group; rerender(); });
 }
 function showPage(name) {
@@ -6166,7 +6224,7 @@ function initSearch() {
     const query = input.value.trim().toLowerCase();
     if (!query) { results.hidden = true; return; }
     const found = MODULES.filter(m => [m.title, m.short, textOf(m.lesson?.hook), textOf(m.lesson?.rule)].join(' ').toLowerCase().includes(query)).slice(0, 8);
-    results.innerHTML = found.length ? found.map(m => `<button data-search-topic="${m.id}"><b>${m.n}. ${esc(m.title)}</b><small>${SUBJECTS.find(s => s.id === m.subj)?.title} · ${esc(topicGroup(m.id)?.title || '')}</small></button>`).join('') : '<div class="empty-state">Ничего не найдено. Попробуй «дроби», «степень» или «треугольники».</div>';
+    results.innerHTML = found.length ? found.map(m => `<button data-search-topic="${m.id}"><b>${m.n}. ${esc(m.title)}</b><small>${SUBJECTS.find(s => s.id === m.subj)?.title} · ${esc(topicGroup(m.id)?.title || '')}</small></button>`).join('') : '<div class="empty-state">Ничего не найдено. Попробуй «дроби», «треугольники», «импульс» или «фотон».</div>';
     results.hidden = false;
     results.querySelectorAll('[data-search-topic]').forEach(b => b.onclick = () => { input.value = ''; results.hidden = true; openTopic(b.dataset.searchTopic); });
   }
