@@ -422,6 +422,7 @@
 <aside class="topic-panel" id="topicPanel" aria-label="Карточка темы" hidden></aside>
 
 <script src="algebra.js"></script>
+<script src="geometry.js"></script>
 <script src="physics.js"></script>
 <script>
 "use strict";
@@ -4716,6 +4717,10 @@ for (const d of window.ALGEBRA_COURSE.topics) {
   MODULES.push({ id: d.id, subj: 'alg', title: d.title, short: d.short, gen: d.gen,
     lesson: courseLesson(d), oops: [d.wrong], algebra: d });
 }
+for (const d of window.GEOMETRY_COURSE.topics) {
+  MODULES.push({ id: d.id, subj: 'geo', title: d.title, short: d.short, gen: d.gen,
+    lesson: courseLesson(d), oops: [d.wrong], geometry: d });
+}
 for (const d of window.PHYSICS_COURSE.topics) {
   MODULES.push({ id: d.id, subj: 'phys', title: d.title, short: d.short, gen: d.gen, gv: 2,
     lesson: courseLesson(d), oops: [d.wrong], physics: d });
@@ -4844,7 +4849,7 @@ const OOPS_TRAPS = {
     ['Из палочек 5 см, 6 см и 7 см сложится треугольник',
       '5 + 6 = 11 &gt; 7 — каждая сторона меньше суммы двух других ✓']],
 };
-for (const d of [...window.ALGEBRA_COURSE.topics, ...window.PHYSICS_COURSE.topics]) {
+for (const d of [...window.ALGEBRA_COURSE.topics, ...window.GEOMETRY_COURSE.topics, ...window.PHYSICS_COURSE.topics]) {
   OOPS_META[d.id] = [{ kind: 'verdict', diag: d.wrong[1] }];
   OOPS_TRAPS[d.id] = [[d.formula, d.hook]];
 }
@@ -4882,6 +4887,12 @@ for (const grade of [7, 8]) {
   for (const sec of window.ALGEBRA_COURSE.sections.filter(s => s.grade === grade)) {
     const ids = window.ALGEBRA_COURSE.topics.filter(d => d.section === sec.id).map(d => d.id);
     SECTIONS.push({ grade, title: sec.title, ids });
+  }
+}
+for (const grade of [7, 8]) {
+  for (const sec of window.GEOMETRY_COURSE.sections.filter(s => s.grade === grade)) {
+    const ids = window.GEOMETRY_COURSE.topics.filter(d => d.section === sec.id).map(d => d.id);
+    SECTIONS.push({ subj: 'geo', grade, title: sec.title, ids });
   }
 }
 const physicsGrade = d => Math.min(...d.grades);
@@ -5771,12 +5782,18 @@ const MAP_GROUPS = [
   { id: 'monos', subj: 'alg', grade: 7, title: 'Одночлены и графики', color: '#4b9bd5', ids: ['mono', 'monomul', 'sqcube'] },
   { id: 'polys', subj: 'alg', grade: 7, title: 'Многочлены и разложение', color: 'var(--map-poly)', ids: ['poly', 'polysum', 'monopoly', 'factorout', 'polymul', 'grouping', 'remdiv'] },
   { id: 'alg8', subj: 'alg', grade: 8, title: 'Алгебра 8 класса', color: 'var(--map-pow)', ids: ['sqcomp'] },
-  { id: 'triangles', subj: 'geo', grade: 7, title: 'Треугольники', color: 'var(--map-geo)', ids: ['gsss'] },
 ];
 for (const grade of [7, 8]) {
   for (const sec of window.ALGEBRA_COURSE.sections.filter(s => s.grade === grade)) {
     const ids = window.ALGEBRA_COURSE.topics.filter(d => d.section === sec.id).map(d => d.id);
     MAP_GROUPS.push({ id: `alg-${sec.id}`, subj: 'alg', grade, title: sec.title, color: sec.color, ids });
+  }
+}
+for (const grade of [7, 8]) {
+  for (const sec of window.GEOMETRY_COURSE.sections.filter(s => s.grade === grade)) {
+    const ids = window.GEOMETRY_COURSE.topics.filter(d => d.section === sec.id).map(d => d.id);
+    if (sec.id === 'triangles7') ids.push('gsss');
+    MAP_GROUPS.push({ id: `geo-${sec.id}`, subj: 'geo', grade, title: sec.title, color: sec.color, ids });
   }
 }
 for (const grade of [7, 8, 9, 10, 11]) {
@@ -5794,7 +5811,7 @@ const TOPIC_PREREQS = {
   polymul: ['monopoly'], grouping: ['polymul', 'factorout'], remdiv: ['ddiv'], sqcomp: ['eq', 'sqcube'], gsss: [],
 };
 const MAP_GLYPHS = { dmul: '0,·', ddiv: ':', pct: '%', frac: '½', mix: '1½', neg: '−', unk: 'x', brk: '−( )', eq: '=', eqw: 'x→', fn: 'ƒ', int: '[ )', pow: 'x²', mono: 'ab', monomul: 'a·b', sqcube: 'x³', sqcomp: 'x²+', powprod: 'aⁿ', monoeval: 'a→', powexpr: '(a)ⁿ', powbase: '2ⁿ', prime: 'ℙ', poly: '∑', polysum: '±', monopoly: 'a(x)', factorout: 'a·( )', polymul: '(x)(y)', grouping: '{ }', remdiv: 'mod', gsss: '△' };
-for (const d of [...window.ALGEBRA_COURSE.topics, ...window.PHYSICS_COURSE.topics]) {
+for (const d of [...window.ALGEBRA_COURSE.topics, ...window.GEOMETRY_COURSE.topics, ...window.PHYSICS_COURSE.topics]) {
   TOPIC_PREREQS[d.id] = d.prereqs;
   MAP_GLYPHS[d.id] = d.glyph;
 }
@@ -5990,7 +6007,7 @@ function openTopic(id, tab = 'core') {
   if (currentView !== 'map') { location.hash = '#/map'; setTimeout(() => openTopic(id, tab), 0); return; }
   let redraw = false;
   if (store.subject !== m.subj) { store.subject = m.subj; redraw = true; }
-  if (m.subj === 'phys' && currentGrade() !== topicGrade(id)) { setViewGrade('phys', topicGrade(id)); redraw = true; }
+  if (currentGrade() !== topicGrade(id)) { setViewGrade(m.subj, topicGrade(id)); redraw = true; }
   if (redraw) { save(); mapScreen(); }
   panelMod = m; panelTab = tab;
   selectMapTopic(m.id); renderTopicPanel();
