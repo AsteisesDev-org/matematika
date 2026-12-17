@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Математика и физика 7–11: тренажёр</title>
+<title>Математика, физика и химия 7–11: тренажёр</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233f6ad8'/%3E%3Ctext x='29' y='46' font-family='Georgia,serif' font-size='40' font-style='italic' fill='white' text-anchor='middle'%3Ex%3C/text%3E%3Ctext x='49' y='28' font-family='Arial,sans-serif' font-size='20' font-weight='700' fill='white' text-anchor='middle'%3E2%3C/text%3E%3C/svg%3E">
 <style>
   :root {
@@ -400,7 +400,7 @@
 <header class="topbar">
   <a class="brand" href="#/map" aria-label="Тренажёр — на карту">
     <span class="brand-mark">x²</span>
-    <span class="brand-text"><b>Математика</b><small>карта знаний · 7–8 класс</small></span>
+    <span class="brand-text"><b>Карта знаний</b><small>математика · физика · химия</small></span>
   </a>
   <nav class="main-nav" aria-label="Разделы тренажёра">
     <a href="#/map" data-view="map"><span class="nav-icon">⌘</span><span>Карта</span></a>
@@ -424,6 +424,7 @@
 <script src="algebra.js"></script>
 <script src="geometry.js"></script>
 <script src="physics.js"></script>
+<script src="chemistry.js"></script>
 <script>
 "use strict";
 
@@ -4725,6 +4726,10 @@ for (const d of window.PHYSICS_COURSE.topics) {
   MODULES.push({ id: d.id, subj: 'phys', title: d.title, short: d.short, gen: d.gen, gv: 2,
     lesson: courseLesson(d), oops: [d.wrong], physics: d });
 }
+for (const d of window.CHEMISTRY_COURSE.topics) {
+  MODULES.push({ id: d.id, subj: 'chem', title: d.title, short: d.short, gen: d.gen,
+    lesson: courseLesson(d), oops: [d.wrong], chemistry: d });
+}
 const MIX = { id: 'mix-all', title: 'Перемешка', short: 'Перемешка', size: 10 };
 const JOURNAL = { id: 'journal', title: 'Ошибник', short: 'Ошибник' };
 const OOPS = { id: 'oops-all', title: 'Ошибки Пети', short: 'Ошибки Пети', size: 5 };
@@ -4849,7 +4854,7 @@ const OOPS_TRAPS = {
     ['Из палочек 5 см, 6 см и 7 см сложится треугольник',
       '5 + 6 = 11 &gt; 7 — каждая сторона меньше суммы двух других ✓']],
 };
-for (const d of [...window.ALGEBRA_COURSE.topics, ...window.GEOMETRY_COURSE.topics, ...window.PHYSICS_COURSE.topics]) {
+for (const d of [...window.ALGEBRA_COURSE.topics, ...window.GEOMETRY_COURSE.topics, ...window.PHYSICS_COURSE.topics, ...window.CHEMISTRY_COURSE.topics]) {
   OOPS_META[d.id] = [{ kind: 'verdict', diag: d.wrong[1] }];
   OOPS_TRAPS[d.id] = [[d.formula, d.hook]];
 }
@@ -4867,6 +4872,7 @@ const SUBJECTS = [
   { id: 'alg', title: 'Алгебра' },
   { id: 'geo', title: 'Геометрия' },
   { id: 'phys', title: 'Физика' },
+  { id: 'chem', title: 'Химия' },
 ];
 const SECTIONS = [
   { grade: 7, title: 'Повторение 5–6 класса', ids: ['dmul', 'ddiv', 'pct', 'frac', 'mix', 'neg', 'unk'] },
@@ -4901,6 +4907,10 @@ for (const grade of [7, 8, 9, 10, 11]) {
     const ids = window.PHYSICS_COURSE.topics.filter(d => d.section === sec.id && physicsGrade(d) === grade).map(d => d.id);
     if (ids.length) SECTIONS.push({ subj: 'phys', grade, title: sec.title, ids });
   }
+}
+for (const sec of window.CHEMISTRY_COURSE.sections) {
+  const ids = window.CHEMISTRY_COURSE.topics.filter(d => d.section === sec.id).map(d => d.id);
+  SECTIONS.push({ subj: 'chem', grade: 8, title: sec.title, ids });
 }
 const secSubj = s => s.subj || 'alg';
 for (const sb of SUBJECTS) {
@@ -5054,10 +5064,10 @@ let session = null; // { mod, task, tries, conf, caught, mixLeft, mixDone, mixRi
 const hud = document.getElementById('hud');
 function renderHud() {
   hud.innerHTML = `★ <b>${points()}</b> · сегодня решено <b>${dayN()}</b> · дней подряд <b>${dayStreak()}</b>`;
-  const phys = store.subject === 'phys';
-  document.querySelector('.brand-text b').textContent = phys ? 'Физика' : 'Математика';
-  document.querySelector('.brand-text small').textContent = phys ? `карта знаний · ${currentGrade()} класс` : 'карта знаний · 7–8 класс';
-  document.querySelector('.brand-mark').textContent = phys ? 'F' : 'x²';
+  const phys = store.subject === 'phys', chem = store.subject === 'chem';
+  document.querySelector('.brand-text b').textContent = phys ? 'Физика' : chem ? 'Химия' : 'Математика';
+  document.querySelector('.brand-text small').textContent = phys || chem ? `карта знаний · ${currentGrade()} класс` : 'карта знаний · 7–8 класс';
+  document.querySelector('.brand-mark').textContent = phys ? 'F' : chem ? '⚗' : 'x²';
   updateShellBadge();
 }
 new MutationObserver(renderHud).observe(app, { childList: true });
@@ -5078,6 +5088,7 @@ function legacyHome() {
   const subj = SUBJECTS.find(x => x.id === store.subject) || SUBJECTS[0];
   const vg = currentGrade();
   const note = store.subject === 'phys' ? 'полный школьный курс · 103 темы'
+    : store.subject === 'chem' ? 'полный курс 8 класса · 66 тем'
     : store.subject === 'alg' ? `полный курс 7–8 классов · ${MODULES.filter(m => m.subj === 'alg').length} тем`
     : store.subject === 'geo' ? 'признаки равенства, разбор по шагам'
     : vg === 7 ? 'по итогам диагностики' : 'новые темы, разбор по шагам';
@@ -5091,6 +5102,8 @@ function legacyHome() {
         <li><b>15–20 минут в день.</b> Одна тема — пока не будет <b>5 верных подряд</b>, потом «Перемешка».</li>
         ${store.subject === 'phys'
           ? '<li><b>Сначала выбери модель и единицы.</b> Запиши формулу, проверь направление изменения величины и только потом подставляй числа. После расчёта оцени ответ по здравому смыслу.</li>'
+          : store.subject === 'chem'
+          ? '<li><b>Сначала разберись в веществе или реакции.</b> Смотри на индексы, заряды и коэффициенты; в расчётах переходи через количество вещества и проверь единицы. Опыты выполняй только по инструкции учителя.</li>'
           : '<li><b>Прикидывай до того, как считать.</b> Тренажёр спросит: какой будет знак, больше или меньше — а в геометрии какая вершина соответствует. Это главный навык — так ловят свои ошибки.</li>'}
         <li><b>Проверяй.</b> Где просят проверку — сделай её честно. Если не сошлось, ты <b>сам поймал ошибку</b> — это засчитывается как победа.</li>
         <li>Перед отправкой отметь, уверен ли ты. Цель — чтобы «уверен» почти всегда значило «верно».</li>
@@ -5802,6 +5815,10 @@ for (const grade of [7, 8, 9, 10, 11]) {
     if (ids.length) MAP_GROUPS.push({ id: `phys-${sec.id}-${grade}`, subj: 'phys', grade, title: sec.title, color: sec.color, ids });
   }
 }
+for (const sec of window.CHEMISTRY_COURSE.sections) {
+  const ids = window.CHEMISTRY_COURSE.topics.filter(d => d.section === sec.id).map(d => d.id);
+  MAP_GROUPS.push({ id: `chem-${sec.id}`, subj: 'chem', grade: 8, title: sec.title, color: sec.color, ids });
+}
 const TOPIC_PREREQS = {
   dmul: [], ddiv: ['dmul'], pct: ['ddiv'], frac: ['ddiv'], mix: ['frac'], neg: [], unk: ['neg'],
   brk: ['neg'], eq: ['unk', 'brk', 'ddiv'], eqw: ['eq'], fn: ['neg'], int: ['neg'], pow: ['neg'],
@@ -5811,7 +5828,7 @@ const TOPIC_PREREQS = {
   polymul: ['monopoly'], grouping: ['polymul', 'factorout'], remdiv: ['ddiv'], sqcomp: ['eq', 'sqcube'], gsss: [],
 };
 const MAP_GLYPHS = { dmul: '0,·', ddiv: ':', pct: '%', frac: '½', mix: '1½', neg: '−', unk: 'x', brk: '−( )', eq: '=', eqw: 'x→', fn: 'ƒ', int: '[ )', pow: 'x²', mono: 'ab', monomul: 'a·b', sqcube: 'x³', sqcomp: 'x²+', powprod: 'aⁿ', monoeval: 'a→', powexpr: '(a)ⁿ', powbase: '2ⁿ', prime: 'ℙ', poly: '∑', polysum: '±', monopoly: 'a(x)', factorout: 'a·( )', polymul: '(x)(y)', grouping: '{ }', remdiv: 'mod', gsss: '△' };
-for (const d of [...window.ALGEBRA_COURSE.topics, ...window.GEOMETRY_COURSE.topics, ...window.PHYSICS_COURSE.topics]) {
+for (const d of [...window.ALGEBRA_COURSE.topics, ...window.GEOMETRY_COURSE.topics, ...window.PHYSICS_COURSE.topics, ...window.CHEMISTRY_COURSE.topics]) {
   TOPIC_PREREQS[d.id] = d.prereqs;
   MAP_GLYPHS[d.id] = d.glyph;
 }
@@ -5878,7 +5895,7 @@ function knowledgeMapHtml() {
   }
   const subject = SUBJECTS.find(s => s.id === store.subject)?.title || 'Математика';
   html += `<g class="map-root" transform="translate(${root.x},${root.y})"><polygon class="root-frame" points="${hex(39)}"/>
-    <text class="root-glyph" y="8">${store.subject === 'phys' ? 'F' : store.subject === 'geo' ? '△' : 'x²'}</text><text class="root-title" y="65">${subject}</text>
+    <text class="root-glyph" y="8">${store.subject === 'chem' ? '⚗' : store.subject === 'phys' ? 'F' : store.subject === 'geo' ? '△' : 'x²'}</text><text class="root-title" y="65">${subject}</text>
     <text class="root-sub" y="83">начало пути</text></g>`;
   for (const m of mods) {
     const p = pos[m.id], g = topicGroup(m.id), open = theoryDone(m), s = st(m.id), mastered = s.mastered.includes(today());
@@ -6259,7 +6276,7 @@ function initSearch() {
     const query = input.value.trim().toLowerCase();
     if (!query) { results.hidden = true; return; }
     const found = MODULES.filter(m => [m.title, m.short, textOf(m.lesson?.hook), textOf(m.lesson?.rule)].join(' ').toLowerCase().includes(query)).slice(0, 8);
-    results.innerHTML = found.length ? found.map(m => `<button data-search-topic="${m.id}"><b>${m.n}. ${esc(m.title)}</b><small>${SUBJECTS.find(s => s.id === m.subj)?.title} · ${esc(topicGroup(m.id)?.title || '')}</small></button>`).join('') : '<div class="empty-state">Ничего не найдено. Попробуй «дроби», «треугольники», «импульс» или «фотон».</div>';
+    results.innerHTML = found.length ? found.map(m => `<button data-search-topic="${m.id}"><b>${m.n}. ${esc(m.title)}</b><small>${SUBJECTS.find(s => s.id === m.subj)?.title} · ${esc(topicGroup(m.id)?.title || '')}</small></button>`).join('') : '<div class="empty-state">Ничего не найдено. Попробуй «дроби», «треугольники», «импульс», «галогены» или «фотон».</div>';
     results.hidden = false;
     results.querySelectorAll('[data-search-topic]').forEach(b => b.onclick = () => { input.value = ''; results.hidden = true; openTopic(b.dataset.searchTopic); });
   }
