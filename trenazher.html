@@ -5168,9 +5168,9 @@ function legacyHome() {
         <div class="row"><button class="main" id="brest">Восстановить</button></div>
       </details>
     </div>`;
-  app.querySelectorAll('[data-mod]').forEach(b => b.onclick = startMix);
-  app.querySelectorAll('[data-jr]').forEach(b => b.onclick = startJournal);
-  app.querySelectorAll('[data-op]').forEach(b => b.onclick = startOops);
+  app.querySelectorAll('[data-mod]').forEach(b => b.onclick = () => startMix());
+  app.querySelectorAll('[data-jr]').forEach(b => b.onclick = () => startJournal());
+  app.querySelectorAll('[data-op]').forEach(b => b.onclick = () => startOops());
   app.querySelectorAll('[data-theory]').forEach(b => b.onclick = () => intro(MODULES.find(m => m.id === b.dataset.theory)));
   app.querySelectorAll('[data-practice]').forEach(b => b.onclick = () => practice(MODULES.find(m => m.id === b.dataset.practice)));
   document.getElementById('copy').onclick = e => copyResults(e.currentTarget);
@@ -5686,7 +5686,7 @@ function mixSummary() {
     <div class="row" style="justify-content:center"><button class="main" id="home">К темам</button>
       <button class="ghost" id="again">Ещё раз</button></div></div>`;
   document.getElementById('home').onclick = home;
-  document.getElementById('again').onclick = startMix;
+  document.getElementById('again').onclick = () => startMix();
 }
 
 function journalSummary() {
@@ -5710,7 +5710,7 @@ function oopsSummary() {
     '<div class="row" style="justify-content:center"><button class="main" id="home">К темам</button>' +
     '<button class="ghost" id="again">Ещё сеанс</button></div></div>';
   document.getElementById('home').onclick = home;
-  document.getElementById('again').onclick = startOops;
+  document.getElementById('again').onclick = () => startOops();
 }
 
 function resultsText() {
