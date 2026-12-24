@@ -452,7 +452,7 @@ function home() {
       <button class="ghost" id="export">Скачать файлом</button>
       <button class="ghost" id="reset">Начать заново (стереть ответы)</button></div>
     </div>
-    <p class="muted" style="text-align:right"><a href="trenazher.html">Тренажёр: математика, физика и химия →</a></p>`;
+    <p class="muted" style="text-align:right"><a href="trenazher.html">Тренажёр: математика, физика, химия и русский язык →</a></p>`;
   app.querySelectorAll('[data-part]').forEach(b => b.onclick = () => openPart(b.dataset.part));
   document.getElementById('export').onclick = exportResults;
   document.getElementById('copy-all').onclick = e => copyAnswers(PARTS, e.currentTarget);
